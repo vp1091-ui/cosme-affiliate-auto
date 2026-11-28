@@ -3,9 +3,9 @@
 PR: 本記事はアフィリエイト広告を利用しています。
 
 ## 結論: レビュー件数上位3選
-- 生ビタミンC 美白美容液 1ml×28包 医薬部外品 | ユンス ゆんす 導入美容液 ブースター… ★4.69(45557件) 3,960円
-- キールズ 透明美白美容液 30mL 50ml セット 医薬部外品 DS クリアリーブライト… ★4.76(3709件) 9,460円
-- VinnaC ビンナシー 生ビタミンC 生CICA 美容液 毛穴美容液 ビタミンC CICA… ★4.5(1888件) 3,480円
+- 生ビタミンC 美白美容液 1ml×28包 医薬部外品 | ユンス ゆんす 導入美容液 ブースター… ★4.69(45560件) 3,960円
+- キールズ 透明美白美容液 30mL 50ml セット 医薬部外品 DS クリアリーブライト… ★4.76(3710件) 9,460円
+- VinnaC ビンナシー 生ビタミンC 生CICA 美容液 毛穴美容液 ビタミンC CICA… ★4.5(1892件) 3,480円
 
 ## 選び方 (3ポイント)
 1. 肌質と成分表示を確認 (敏感肌はパッチテスト推奨)
@@ -21,7 +21,7 @@ PR: 本記事はアフィリエイト広告を利用しています。
 | オルナオーガニック 美容液 くすみ 対策 スキンケア 潤い… | 2,980円 | ★4.56 | [楽天](https://hb.afl.rakuten.co.jp/hgc/g00t45po.ia7ytb9a.g00t45po.ia7yue7e/?pc=https%3A%2F%2Fitem.rakuten.co.jp%2Ftsurunishi%2F905b01n0arfgp%2F&m=http%3A%2F%2Fm.rakuten.co.jp%2Ftsurunishi%2Fi%2F10000260%2F&rafcid=wsc_i_is_355189b4-71a4-42dd-9b0c-e65c5f29707a) [Amazon]() |
 | 〈 〉 特典付き タカミベストセラーセット│タカミスキンピー… | 11,880円 | ★4.58 | [楽天](https://hb.afl.rakuten.co.jp/hgc/g00q04mo.ia7yt554.g00q04mo.ia7yud53/?pc=https%3A%2F%2Fitem.rakuten.co.jp%2Ftakami-labo%2Fr-s030%2F&m=http%3A%2F%2Fm.rakuten.co.jp%2Ftakami-labo%2Fi%2F10000562%2F&rafcid=wsc_i_is_355189b4-71a4-42dd-9b0c-e65c5f29707a) [Amazon]() |
 | KISO CARE ビタミンC誘導体 30％配合 美容液… | 1,628円 | ★4.44 | [楽天](https://hb.afl.rakuten.co.jp/hgc/g00slmqo.ia7ytf2e.g00slmqo.ia7yufc1/?pc=https%3A%2F%2Fitem.rakuten.co.jp%2Fkiso%2Fkiso-k34%2F&m=http%3A%2F%2Fm.rakuten.co.jp%2Fkiso%2Fi%2F10000091%2F&rafcid=wsc_i_is_355189b4-71a4-42dd-9b0c-e65c5f29707a) [Amazon]() |
-| 「RX ザ・ビタミンC23セラム 2世代 20g 単品」… | 2,680円 | ★4.38 | [楽天](https://hb.afl.rakuten.co.jp/hgc/g00u50io.ia7yta3f.g00u50io.ia7yua82/?pc=https%3A%2F%2Fitem.rakuten.co.jp%2Fcosrx-official%2Ftherx_vitamin23_2set%2F&m=http%3A%2F%2Fm.rakuten.co.jp%2Fcosrx-official%2Fi%2F10000246%2F&rafcid=wsc_i_is_355189b4-71a4-42dd-9b0c-e65c5f29707a) [Amazon]() |
+| 「RX ザ・ビタミンC23セラム 2世代 20g 単品」… | 2,680円 | ★4.39 | [楽天](https://hb.afl.rakuten.co.jp/hgc/g00u50io.ia7yta3f.g00u50io.ia7yua82/?pc=https%3A%2F%2Fitem.rakuten.co.jp%2Fcosrx-official%2Ftherx_vitamin23_2set%2F&m=http%3A%2F%2Fm.rakuten.co.jp%2Fcosrx-official%2Fi%2F10000246%2F&rafcid=wsc_i_is_355189b4-71a4-42dd-9b0c-e65c5f29707a) [Amazon]() |
 | ビタミンドロップ 35ml ｜美容液・韓国コスメ・純粋ビタミ… | 2,400円 | ★4.49 | [楽天](https://hb.afl.rakuten.co.jp/hgc/g00tc8ho.ia7yt88d.g00tc8ho.ia7yu6a0/?pc=https%3A%2F%2Fitem.rakuten.co.jp%2Fwishtrend%2Fwc010300f002%2F&m=http%3A%2F%2Fm.rakuten.co.jp%2Fwishtrend%2Fi%2F10000008%2F&rafcid=wsc_i_is_355189b4-71a4-42dd-9b0c-e65c5f29707a) [Amazon]() |
 
 ## 注意点
