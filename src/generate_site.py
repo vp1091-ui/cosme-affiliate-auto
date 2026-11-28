@@ -338,9 +338,16 @@ def card(p, i=None):
 <div><span class="stars">{stars(p.get('review_avg'))}</span> {esc(p.get('review_avg',0))} ({esc(p.get('review_count',0))}件)</div>
 <div>{price}</div><div class="note">{esc(p.get('shop',''))}</div>{btns(p)}</div>"""
 
-def page(title, desc, body, extra_head="", canonical=""):
+def page(title, desc, body, extra_head="", canonical="", og_image=""):
     canon_url = canonical_url(canonical) if canonical else ""
     canon = f'<link rel="canonical" href="{esc(canon_url)}">' if canon_url else ""
+    if og_image:
+        og_img = (f'<meta property="og:image" content="{esc(og_image)}">'
+                  f'<meta property="og:image:alt" content="{esc(title)}">'
+                  f'<meta name="twitter:card" content="summary_large_image">'
+                  f'<meta name="twitter:image" content="{esc(og_image)}">')
+    else:
+        og_img = '<meta name="twitter:card" content="summary">'
     body = pretty_links(body)
     ads_cfg = CFG.get("ads", {})
     ad_head = ""
@@ -353,6 +360,7 @@ def page(title, desc, body, extra_head="", canonical=""):
 <meta property="og:type" content="website"><meta property="og:title" content="{esc(title)}">
 <meta property="og:description" content="{esc(desc)}">
 <meta property="og:url" content="{esc(canon_url)}"><meta property="og:site_name" content="{esc(SITE_NAME)}">
+{og_img}
 {canon}{ad_head}{extra_head}<style>{CSS}</style></head><body>
 <nav class="top"><div class="wrap"><a href="index.html">🏠 トップ</a><a href="ranking.html">👑 ランキング</a><a href="daily.html">📌 今日のピックアップ</a><a href="about.html">ℹ️ 運営者情報</a><a href="contact.html">✉️ お問い合わせ</a><a href="privacy.html">🔒 プライバシー</a></div></nav>
 <div class="wrap"><p class="pr">PR: 当サイトはアフィリエイト広告を利用しています。掲載価格・在庫は取得時点のもので変更される場合があります。化粧品の効果には個人差があります。</p></div>
@@ -455,7 +463,7 @@ def detail(p, src_label, related, rank_in_cat=0, cat_total=0):
     head = '<script type="application/ld+json">' + json.dumps(ld, ensure_ascii=False) + "</script>"
     return page(f"{display_name(p, 44)}の口コミ・最安値 | {SITE_NAME}",
                 f"{display_name(p, 80)}のレビュー・価格まとめ。{src_label}横断で比較。",
-                body, head, f"{SITE_URL}/product-{p['id']}.html")
+                body, head, f"{SITE_URL}/product-{p['id']}.html", og_image=p.get("image", ""))
 
 def cat_slug(kw):
     return re.sub(r"\s+", "-", kw.strip())[:30]
@@ -651,7 +659,7 @@ def main():
         (OUT / rel).write_text(page(
             f"{name}｜今日のピックアップ {TODAY.strftime('%m/%d')}｜{SITE_NAME}",
             f"{name}のレビュー・価格と選び方をまとめた毎日のピックアップ記事。",
-            body, head, f"{SITE_URL}/{rel}"), encoding="utf-8")
+            body, head, f"{SITE_URL}/{rel}", og_image=p.get("image", "")), encoding="utf-8")
         daily_cards += f"""<div class="daily-card">{img}
 <h3><a href="{rel}">{esc(name)}</a></h3>
 <p class="meta"><span class="stars">{stars(p.get('review_avg'))}</span> ★{esc(p.get('review_avg',0))}（{esc(p.get('review_count',0))}件） / {price:,}円</p>

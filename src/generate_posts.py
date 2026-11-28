@@ -263,12 +263,15 @@ def build_main_post(p, rng):
 
 
 def build_reply_text(p, site):
-    """リプライ: 自サイトURLを主導線に、楽天URLはフラグで切り替え。"""
+    """リプライ: Xは先頭URLのプレビューを採用するため、楽天URLを先に置く。"""
     url = f"{site}/product-{p['id']}"
+    if CFG["sns"].get("reply_cache_buster", True):
+        url += f"?x={today().strftime('%Y%m%d')}"
     rakuten = p.get("links", {}).get("rakuten") or p.get("url", "")
-    lines = ["▼口コミまとめ・他商品との比較はこちら（みてコス）", url]
+    lines = []
     if CFG["sns"].get("reply_include_rakuten", True) and rakuten:
-        lines += ["", "▼楽天で直接チェックする", rakuten]
+        lines += ["▼楽天で直接チェックする", rakuten, ""]
+    lines += ["▼口コミまとめ・他商品との比較はこちら（みてコス）", url]
     return "\n".join(lines)
 
 

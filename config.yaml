@@ -96,3 +96,5 @@ sns:
   main_post_limit: 140
   # true = リプライに自サイトURL + 楽天URLを併記 / false = 自サイトURLのみ
   reply_include_rakuten: true
+  # Xが古いプレビューをキャッシュしている場合に備え、日付クエリを付けて再スクレイプさせる
+  reply_cache_buster: true
