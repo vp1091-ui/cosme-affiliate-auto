@@ -28,6 +28,13 @@ def clean(s: str) -> str:
         s = s.replace(w, "うるおいケア")
     return s
 
+def _num(v, default=0):
+    try:
+        return v if isinstance(v, (int, float)) else default
+    except Exception:
+        return default
+
+
 def short_name(s: str, limit: int = 48) -> str:
     # 共通クリーナーで販促ノイズを除去してから短縮 (サイトと同じ表記に統一)
     return clean_product_name(clean(s), limit)
@@ -147,7 +154,7 @@ def recent_posted_ids(days: int) -> set:
         day = (today() - timedelta(days=d)).isoformat()
         md = BASE / "sns" / f"{day}.md"
         if md.exists():
-            ids |= set(re.findall(r"product-(\d+)\.html", md.read_text(encoding="utf-8")))
+            ids |= set(re.findall(r"product-(\d+)", md.read_text(encoding="utf-8")))
         for f in QUEUE.glob(f"{day}_product-*.txt"):
             ids.add(f.name.split("_")[1].replace("product-", "").replace(".txt", ""))
     return ids
@@ -213,24 +220,71 @@ def pick_affiliate(products, n, rng, exclude_ids, min_reviews, top_ratio):
     return picks
 
 
-def build_affiliate_text(p, rng, site):
-    price = f'{p["price"]:,}円' if p.get("price") else "価格はリンク先"
-    url = p["links"].get("rakuten") or p.get("url", "")
-    cats = CFG["sns"]["hashtags"]
-    tags = rng.choice(cats)
-    tail = "#PR アフィリエイト広告を利用しています"
+def build_main_post(p, rng):
+    """本投稿: 外部URLなし・全角140字以内。商品単体で価値が伝わる構成。"""
+    rc = int(_num(p.get("review_count")))
+    avg = float(_num(p.get("review_avg")))
+    price = int(_num(p.get("price")))
+    name = clean(clean_product_name(p.get("name", ""), 60))
     kw = p.get("keyword", "")
-    hook = next((rng.choice(h) for k, h in KW_HOOK.items() if k in kw), rng.choice(G_HOOK))
-    site_cta = f"比較一覧は {site}"
-    name = short_name(p["name"], 40)
-    # 280字=URL2件をt.co一律23字換算。残りを本文に
-    body_max = 280 - 23 * 2 - len(tags) - len(tail) - len(site_cta) - 6
-    body = f"{hook}。\n{name} ▶★{p.get('review_avg',0)}({p.get('review_count',0)}件) {price}"
-    if len(body) > body_max:
-        over = len(body) - body_max
-        name = name[:-1 - over] + "…" if over + 1 < len(name) else name[:30] + "…"
-        body = f"{hook}。\n{name} ▶★{p.get('review_avg',0)}({p.get('review_count',0)}件) {price}"
-    return f"{body}\n{tags}\n{url}\n{tail}\n{site_cta}"
+    hook = clean(next((rng.choice(h) for k, h in KW_HOOK.items() if k in kw), rng.choice(G_HOOK)))
+    tags_pool = CFG["sns"].get("main_hashtags") or CFG["sns"].get("hashtags", [])
+    tags = rng.choice(tags_pool)
+    tail = "詳細・口コミまとめはリプ欄へ👇 #PR"
+    price_s = f"{price:,}円" if price else "価格はリンク先"
+    if 0 < price <= 2000:
+        band = "プチプラ"
+    elif 0 < price <= 5000:
+        band = "手が届きやすい価格帯"
+    elif 0 < price <= 10000:
+        band = "ミドル価格帯"
+    else:
+        band = "こだわり価格帯"
+    if rc >= 1000:
+        trend = "口コミ1,000件超えで傾向が掴める"
+    elif rc >= 300:
+        trend = "レビュー300件以上で評価が安定"
+    elif rc >= 50:
+        trend = "レビューは増えている段階"
+    else:
+        trend = "レビューは少なめ、成分表示を要チェック"
+    meta = f"★{avg}({rc:,}件)・{price_s}／{band}"
+
+    def make(nm, use_trend=True, use_hook=True, use_tags=True):
+        lines = []
+        if use_hook:
+            lines.append(f"{hook}。")
+        lines.append(nm)
+        lines.append(meta)
+        if use_trend:
+            lines.append(trend)
+        if use_tags:
+            lines.append(tags)
+        lines.append(tail)
+        return "\n".join(lines)
+
+    limit = int(CFG["sns"].get("main_post_limit", 140))
+    text = make(name)
+    while len(text) > limit and len(name) > 12:
+        name = name[:-2] + "…"
+        text = make(name)
+    if len(text) > limit:
+        text = make(name, use_trend=False)
+    if len(text) > limit:
+        text = make(name, use_trend=False, use_hook=False)
+    if len(text) > limit:
+        text = make(name, use_trend=False, use_hook=False, use_tags=False)
+    return text
+
+
+def build_reply_text(p, site):
+    """リプライ: 自サイトURLを主導線に、楽天URLはフラグで切り替え。"""
+    url = f"{site}/product-{p['id']}"
+    rakuten = p.get("links", {}).get("rakuten") or p.get("url", "")
+    lines = ["▼口コミまとめ・他商品との比較はこちら（みてコス）", url]
+    if CFG["sns"].get("reply_include_rakuten", True) and rakuten:
+        lines += ["", "▼楽天で直接チェックする", rakuten]
+    return "\n".join(lines)
 
 
 def main():
@@ -269,14 +323,22 @@ def main():
     print(f"[posts] アフィリ候補: 全{len(products)}件 / 直近{history_days}日除外{len(recent_ids)}件 -> {len(picks)}件")
 
     bundle = [f"# SNS原稿 {today().isoformat()}（コピペ用 アフィリ{len(picks)}件＋日常{n_chat}件）", "",
-              "アフィリ投稿の目安: ①7:30 ②9:30 ③12:15 ④15:00 ⑤18:00 ⑥20:00 ⑦21:30",
+              "アフィリ本投稿の目安: ①7:30 ②9:30 ③12:15 ④15:00 ⑤18:00 ⑥20:00 ⑦21:30",
+              "※ 本投稿の直後に【リプライ】を返信してください (リンクはリプライ側だけ)",
               "日常つぶやきの目安: ⑧12:45 ⑨22:30 (PRなし・リンクなしの普通の投稿)", "",
-              "## ■ アフィリエイト投稿 (PR表記あり)", ""]
+              "## ■ アフィリエイト投稿 (本投稿＝リンクなし / リプライ＝リンクあり)", ""]
     for i, p in enumerate(picks, 1):
-        text = build_affiliate_text(p, rng, site)
-        (QUEUE / f"{today().isoformat()}_product-{p['id']}.txt").write_text(text, encoding="utf-8")
-        bundle += [f"### アフィリ {i}/{len(picks)}：{clean(p['name'])[:40]}", "", "```", text, "```",
-                   f"商品ページ: {site}/product-{p['id']}.html", ""]
+        main_text = build_main_post(p, rng)
+        reply_text = build_reply_text(p, site)
+        # 本投稿は product-*.txt、リプライは zzz_reply-*.txt (自動投稿時に本投稿→リプライの順)
+        (QUEUE / f"{today().isoformat()}_product-{p['id']}.txt").write_text(main_text, encoding="utf-8")
+        (QUEUE / f"{today().isoformat()}_zzz_reply-{p['id']}.txt").write_text(reply_text, encoding="utf-8")
+        name = short_name(p["name"], 48)
+        bundle += [f"■ 対象商品：{name}", "",
+                   "--- 【本投稿】（このままコピーして投稿・URLなし） ---", main_text, "",
+                   "--- 【リプライ】（本投稿に返信して投稿・リンクあり） ---", reply_text, "",
+                   f"商品ページ: {site}/product-{p['id']}",
+                   "────────────────────", ""]
 
     # ---- 日常つぶやき: 直近使ったテンプレを除外して選ぶ ----
     chat_recent = recent_chat_ids(history_days)

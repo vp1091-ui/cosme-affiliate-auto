@@ -44,7 +44,8 @@ def main():
     if not files:
         print("[sns] 投稿キュー無し"); return
     sns_cfg = CFG.get("sns", {})
-    limit = int(sns_cfg.get("max_posts_per_day", 7)) + int(sns_cfg.get("chat_posts_per_day", 2))
+    limit = (int(sns_cfg.get("max_posts_per_day", 7)) * 2
+             + int(sns_cfg.get("chat_posts_per_day", 2)))
     files = files[:limit]
     print(f"[sns] {len(files)}件のキュー (上限{limit}件)")
     if not (API_KEY and API_SEC and ACC_TOK and ACC_SEC):
