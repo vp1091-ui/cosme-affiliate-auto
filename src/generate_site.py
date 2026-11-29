@@ -4,6 +4,7 @@
 - 薬機法・ステマ規制対応: 効果断定を避け、PR表記を全頁に"""
 import json, html, pathlib, datetime, re
 import yaml
+import requests
 
 from content import clean_product_name, guide_for, GUIDES
 
@@ -23,6 +24,12 @@ SITE_NAME = os.getenv("SITE_NAME", CFG["site"]["name"])
 JST = datetime.timezone(datetime.timedelta(hours=9))
 TODAY = datetime.datetime.now(JST).date()  # runnerはUTCのためJSTに補正
 YM = TODAY.strftime("%Y年%m月")
+
+# Gemini による日替わり記事生成 (未設定なら既存の product_story() にフォールバック)
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+ARTICLE_CACHE = DATA / "daily_articles.json"
+AI_NG = ["治る", "治す", "消える", "確実に効く", "100%", "効果絶大", "痩せる"]
 
 # 正規URL: https://mitekosu.com/... (wwwなし・.htmlなし)
 # ホスティング側で .html -> 拡張子なし の301が効いているため、それに合わせる
@@ -556,7 +563,141 @@ def product_story(p, g, name, caption, rc, avg, price):
             f"まずは小さめのサイズから試して、自分のペースで続けられるかを見てみてください。</p>")
 
 
-def daily_article(p, all_products, cat_index, idx=1, day=None):
+# ===== Gemini による記事生成とキャッシュ =====
+def load_article_cache():
+    try:
+        if ARTICLE_CACHE.exists():
+            return json.loads(ARTICLE_CACHE.read_text(encoding="utf-8"))
+    except Exception:
+        pass
+    return {}
+
+
+def save_article_cache(cache):
+    try:
+        ARTICLE_CACHE.parent.mkdir(exist_ok=True)
+        ARTICLE_CACHE.write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception as e:
+        print(f"[ai] キャッシュ保存失敗: {type(e).__name__}")
+
+
+def clean_caption_for_ai(caption, limit=1200):
+    """HTMLタグ・販促ノイズを落として、AIに渡す事実だけを残す。"""
+    s = html.unescape(str(caption or ""))
+    s = re.sub(r"<[^>]+>", " ", s)
+    s = re.sub(r"【[^】]{0,80}】", " ", s)
+    s = re.sub(r"ポイント(?:最大)?\s*\d+\s*倍|P\d+\s*倍|\d+\s*%\s*OFF|送料無料|クーポン|セール|SALE",
+               " ", s, flags=re.I)
+    s = re.sub(r"[＼＃#※★☆]", " ", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return s[:limit]
+
+
+def category_stats(p, all_products):
+    """同カテゴリの価格・評価の統計と上位3商品のスペックを返す。"""
+    kw = p.get("keyword") or "コスメ"
+    items = list(all_products.get(kw, []))
+    priced = [int(_num(q.get("price")) or 0) for q in items if int(_num(q.get("price")) or 0) > 0]
+    prices = sorted(priced) or [0]
+    avg_price = sum(prices) / len(prices)
+    median_price = prices[len(prices) // 2]
+    avg_rating = (sum(float(_num(q.get("review_avg")) or 0) for q in items) / len(items)) if items else 0.0
+    price = int(_num(p.get("price")) or 0)
+    diff = price - avg_price
+    top3 = sorted(items, key=lambda x: -int(_num(x.get("review_count")) or 0))[:3]
+    specs = "\n".join(
+        f"- {display_name(q, 40)} / ★{q.get('review_avg', 0)} / {q.get('review_count', 0)}件 / {int(_num(q.get('price')) or 0):,}円"
+        for q in top3)
+    flag = str(p.get("postage_flag", "")).strip()
+    postage = "送料無料" if flag in ("0", "0.0") else ("送料別" if flag in ("1", "1.0") else "送料の記載なし")
+    return {"avg_price": avg_price, "median_price": median_price, "avg_rating": avg_rating,
+            "diff": diff, "specs": specs, "postage": postage, "count": len(items)}
+
+
+def build_ai_prompt(p, name, caption, rc, avg, price, stats, shop):
+    kw = p.get("keyword") or "コスメ"
+    diff = stats["diff"]
+    relation = "平均より安い" if diff < 0 else ("平均より高い" if diff > 0 else "平均と同程度")
+    return f"""あなたは日本のコスメ比較サイト「みてコス」の編集者です。以下の【事実】だけを使って、日本語で1,200〜1,600文字の商品レビュー記事を書いてください。
+
+【事実】
+- 商品名: {name}
+- カテゴリ: {kw}
+- 価格: {price:,}円 ({relation}。カテゴリ平均 {stats['avg_price']:,.0f}円 / 中央値 {stats['median_price']:,}円、差 {diff:+,.0f}円)
+- 送料: {stats['postage']}
+- 評価: ★{avg} / レビュー{rc:,}件 (カテゴリ平均評価 ★{stats['avg_rating']:.2f})
+- ショップ: {shop}
+- ショップ記載の仕様・成分 (ここに書かれたことだけを事実として扱う): {caption}
+- 同カテゴリでレビュー件数が多い上位3商品:
+{stats['specs']}
+
+【記事の構成】必ず以下の順で、各見出しを <h3> タグで出力してください。
+1. <h3>なぜこの商品に注目するか</h3> — 価格・レビュー数・平均との差から自然な導入文を2〜3段落
+2. <h3>この商品が向いている人・向かない人</h3> — 向いている人3名、向かない人3名をそれぞれ <ul><li> で。価格・仕様・レビュー傾向から客観的に
+3. <h3>注目ポイントと成分・仕様の解説</h3> — 上記のショップ記載にある事実のみを抽出して解説。記載のない効果・成分は絶対に書かない
+4. <h3>同カテゴリ内での立ち位置</h3> — 平均価格・中央値・上位3商品と具体的に比較し、コスパと評価の位置を説明
+5. <h3>購入前にチェックしたい注意点</h3> — 送料、容量、香り、使い方など、事実から読み取れる注意点を3〜5項目
+
+【ルール】
+- 出力は HTML の断片のみ。<h3><p><ul><ol><li><strong> 以外のタグは使わない
+- 薬機法に配慮し、「治る」「消える」「確実に効く」「100%」「痩せる」「効果絶大」などの断定的・誇大な表現は禁止
+- 数値は上記の事実をそのまま使い、勝手な数値や創作したレビューは書かない
+- 一人称は使わず、読み手に語りかける丁寧な文体で書く"""
+
+
+def call_gemini(prompt):
+    if not GEMINI_API_KEY:
+        return ""
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.7, "maxOutputTokens": 3000},
+    }
+    try:
+        r = requests.post(url, params={"key": GEMINI_API_KEY}, json=payload, timeout=90)
+        if r.status_code != 200:
+            print(f"[ai] Gemini HTTP {r.status_code}: {r.text[:160]}")
+            return ""
+        data = r.json()
+        texts = [part.get("text", "")
+                 for c in data.get("candidates", [])
+                 for part in c.get("content", {}).get("parts", [])]
+        return "".join(texts).strip()
+    except Exception as e:
+        print(f"[ai] Gemini 呼び出し失敗: {type(e).__name__}")
+        return ""
+
+
+def sanitize_ai_html(fragment):
+    s = str(fragment or "")
+    s = re.sub(r"<(script|style|a|img|table|div|span|h[12456]|blockquote)[^>]*>.*?</\1>",
+               " ", s, flags=re.S | re.I)
+    s = re.sub(r"</?(?!(?:h3|p|ul|ol|li|strong)\b)[^>]*>", "", s, flags=re.I)
+    for w in AI_NG:
+        s = s.replace(w, "うるおいケア")
+    return clean_desc(s).strip()
+
+
+def get_ai_article(p, all_products, name, caption, rc, avg, price, cache_key, cache, allow_api=True):
+    """キャッシュ優先。未生成かつAPI利用可のときだけ Gemini を呼ぶ。"""
+    if cache.get(cache_key):
+        return cache[cache_key], False
+    if not (allow_api and GEMINI_API_KEY):
+        return "", False
+    stats = category_stats(p, all_products)
+    prompt = build_ai_prompt(p, name, caption, rc, avg, price, stats, p.get("shop", ""))
+    text = call_gemini(prompt)
+    if not text:
+        return "", False
+    fragment = sanitize_ai_html(text)
+    if len(fragment) < 300 or len(fragment) > 5000:
+        print(f"[ai] 生成結果が想定外 ({len(fragment)}文字) -> フォールバック")
+        return "", False
+    cache[cache_key] = fragment
+    return fragment, True
+
+
+def daily_article(p, all_products, cat_index, idx=1, day=None, ai_html=None):
     """1商品につき、選定理由・比較・口コミ傾向・注意点をまとめた記事を返す。"""
     day = day or TODAY
     kw = p.get("keyword") or "コスメ"
@@ -578,15 +719,12 @@ def daily_article(p, all_products, cat_index, idx=1, day=None):
                f'<tbody>{rows}</tbody></table>' if rows else "")
     tips = "".join(f"<li><strong>{esc(t)}</strong>：{esc(d)}</li>" for t, d in g["tips"][:3])
     faq = "".join(f"<details><summary>{esc(q)}</summary><p>{esc(a)}</p></details>" for q, a in g["faq"][:3])
-    body = f"""<div class="hero"><div class="wrap"><h1>今日のピックアップ：{esc(name)}</h1>
-<p>{esc(kw)} / ★{esc(avg)}（{rc:,}件のレビュー） / {esc(price_s)}</p>
-<p style="font-size:.9em">{day.strftime('%Y年%m月%d日')} 編集部セレクション</p></div></div>
-<div class="wrap"><p class="crumb"><a href="index.html">トップ</a> ＞ <a href="daily.html">今日のピックアップ</a> ＞ {esc(display_name(p, 30))}</p>
-<div class="detail"><div>{img}</div><div>
-<p class="lead" style="font-size:1.05em;font-weight:bold">今日はこの商品を取り上げます。レビュー{rc:,}件・評価★{esc(avg)}と、同じカテゴリの中でも多くの人の意見が集まっている一品です。</p>
-<div class="cta">{btns(p)}<p class="note">最新の価格・在庫・ポイントはリンク先でご確認ください。PR: 当サイトはアフィリエイト広告を利用しています。</p></div>
-</div></div>
-<h2 class="sec">この商品を選んだ理由</h2>
+    if ai_html:
+        editorial = f"""<h2 class="sec">編集部のレビュー（AI生成）</h2>
+{ai_html}
+<p class="note">公開情報をもとにAIが作成し、薬機法の表現を確認しています。</p>"""
+    else:
+        editorial = f"""<h2 class="sec">この商品を選んだ理由</h2>
 <ul>
 <li>レビュー件数 {rc:,}件：実際に使った人の声が多く、傾向を読み取りやすい</li>
 <li>評価 ★{esc(avg)}：購入前の満足度の目安として参考にできる</li>
@@ -596,7 +734,16 @@ def daily_article(p, all_products, cat_index, idx=1, day=None):
 <ol>{tips}</ol>
 <h2 class="sec">商品について</h2>
 {product_story(p, g, name, caption, rc, avg, price)}
-<p class="note">ショップの掲載文をもとに編集部が読み解きました（薬機法に配慮し一部言い換えあり）</p>
+<p class="note">ショップの掲載文をもとに編集部が読み解きました（薬機法に配慮し一部言い換えあり）</p>"""
+    body = f"""<div class="hero"><div class="wrap"><h1>今日のピックアップ：{esc(name)}</h1>
+<p>{esc(kw)} / ★{esc(avg)}（{rc:,}件のレビュー） / {esc(price_s)}</p>
+<p style="font-size:.9em">{day.strftime('%Y年%m月%d日')} 編集部セレクション</p></div></div>
+<div class="wrap"><p class="crumb"><a href="index.html">トップ</a> ＞ <a href="daily.html">今日のピックアップ</a> ＞ {esc(display_name(p, 30))}</p>
+<div class="detail"><div>{img}</div><div>
+<p class="lead" style="font-size:1.05em;font-weight:bold">今日はこの商品を取り上げます。レビュー{rc:,}件・評価★{esc(avg)}と、同じカテゴリの中でも多くの人の意見が集まっている一品です。</p>
+<div class="cta">{btns(p)}<p class="note">最新の価格・在庫・ポイントはリンク先でご確認ください。PR: 当サイトはアフィリエイト広告を利用しています。</p></div>
+</div></div>
+{editorial}
 <h2 class="sec">同カテゴリの商品と比べる</h2>
 {compare}
 <p><a href="cat-{cat_index.get(kw, 0)}.html">→ {esc(kw)}のランキングをすべて見る</a></p>
@@ -615,7 +762,7 @@ def daily_article(p, all_products, cat_index, idx=1, day=None):
         pass
     head = (jsonld_breadcrumb([("トップ", f"{SITE_URL}/index.html"),
                                ("今日のピックアップ", f"{SITE_URL}/daily.html"),
-                               (name[:30], f"{SITE_URL}/daily/{TODAY.isoformat()}-{idx}.html")])
+                               (name[:30], f"{SITE_URL}/daily/{day.isoformat()}-{idx}.html")])
             + '<script type="application/ld+json">' + json.dumps(ld, ensure_ascii=False) + "</script>")
     return body, head
 
@@ -680,10 +827,18 @@ def main():
     daily_picks = pick_daily(products, history, drng)
     daily_dir = OUT / "daily"
     daily_dir.mkdir(exist_ok=True)
+    article_cache = load_article_cache()
+    ai_generated = 0
     daily_cards = ""
     for idx, p in enumerate(daily_picks, 1):
         rel = f"daily/{TODAY.isoformat()}-{idx}.html"
-        body, head = daily_article(p, dict(by_kw), cat_index, idx)
+        # キャッシュが無い今日の2商品だけ Gemini を呼ぶ (失敗時は product_story にフォールバック)
+        ai_html, used_ai = get_ai_article(
+            p, dict(by_kw), display_name(p, 60), clean_caption_for_ai(p.get("caption", "")),
+            int(_num(p.get("review_count")) or 0), float(_num(p.get("review_avg")) or 0),
+            int(_num(p.get("price")) or 0), f"{TODAY.isoformat()}-{idx}", article_cache)
+        ai_generated += 1 if used_ai else 0
+        body, head = daily_article(p, dict(by_kw), cat_index, idx, ai_html=ai_html)
         name = display_name(p, 56)
         price = int(_num(p.get("price")) or 0)
         img = (f'<a href="{rel}"><img src="{esc(p.get("image",""))}" alt="{esc(name)}" loading="lazy"></a>'
@@ -710,13 +865,18 @@ def main():
             q = next((x for x in products if x["id"] == pid), None)
             if not q:
                 continue
-            body, head = daily_article(q, dict(by_kw), cat_index, n, day)
+            body, head = daily_article(q, dict(by_kw), cat_index, n, day,
+                                       ai_html=article_cache.get(f"{d}-{n}", ""))
             nm = display_name(q, 56)
             fp.write_text(page(
                 f"{nm}｜ピックアップ {day.strftime('%m/%d')}｜{SITE_NAME}",
                 f"{nm}のレビュー・価格と選び方をまとめたピックアップ記事。",
                 body, head, f"{SITE_URL}/daily/{d}-{n}.html", og_image=q.get("image", "")),
                 encoding="utf-8")
+
+    save_article_cache(article_cache)
+    print(f"[ai] 記事キャッシュ {len(article_cache)}件 / 今回AI生成 {ai_generated}件 / APIキー "
+          f"{'あり' if GEMINI_API_KEY else 'なし(フォールバック)'}")
 
     # トップには今日の2件 + 過去直近2件 = 計4記事を並べる
     past_files = [f for f in sorted(daily_dir.glob("*.html"), reverse=True)

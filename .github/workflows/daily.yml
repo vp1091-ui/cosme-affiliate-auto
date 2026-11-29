@@ -26,6 +26,8 @@ jobs:
           AMAZON_SECRET_KEY: ${{ secrets.AMAZON_SECRET_KEY }}
           AMAZON_PARTNER_TAG: ${{ secrets.AMAZON_PARTNER_TAG }}
           SITE_URL: ${{ secrets.SITE_URL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ secrets.GEMINI_MODEL }}
       - run: python src/post_sns.py
         env:
           X_API_KEY: ${{ secrets.X_API_KEY }}
@@ -46,5 +48,6 @@ jobs:
           git config user.email "auto-bot@example.com"
           git add public sns
           git add -f data/products.json || true
+          git add -f data/daily_articles.json || true
           git diff --cached --quiet || git commit -m "auto update $(TZ=Asia/Tokyo date +%F)"
           git push || true

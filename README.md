@@ -75,6 +75,14 @@ py src/run_all.py
 - **SEO**: 全ページに canonical、カテゴリ/コラムに BreadcrumbList・FAQPage・ItemList の JSON-LD を出力
 - **リダイレクト**: ホスト単位の www/http → https は Cloudflare ダッシュボードの Redirect Rules で設定（手順は `URL_CANONICAL.md`）
 
+## 8. 日替わりピックアップ記事のAI生成 (2026-11-29 追加)
+- `GEMINI_API_KEY` をGitHub Secrets（またはローカルの `.env`）に設定すると、その日初めての2商品だけGemini APIで記事を生成
+- 生成結果は `data/daily_articles.json` にキャッシュし、翌日以降は**APIを呼ばずキャッシュを再利用**
+- 未設定／APIエラー時は `product_story()` による定型記事へ自動フォールバック（ビルドは止まりません）
+- `GEMINI_MODEL`（任意、既定 `gemini-2.5-flash`）でモデルを変更可
+- APIは `requests` で直接呼ぶため `requirements.txt` の追加パッケージは不要
+- 記事は薬機法NGワード除去・HTMLタグのホワイトリスト処理を通してから出力
+
 ## ファイル一覧
 - src/fetch_rakuten.py: 楽天検索+ランキング
 - src/fetch_amazon.py: PA-API + フォールバック検索リンク

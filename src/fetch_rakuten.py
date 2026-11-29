@@ -97,8 +97,9 @@ def fetch_keyword(keyword, hits=30):
                 "shop": d.get("shopName", ""),
                 "url": url,
                 "image": (d.get("mediumImageUrls") or [{"imageUrl": ""}])[0]["imageUrl"],
-                "caption": d.get("itemCaption", "")[:500],
+                "caption": d.get("itemCaption", "")[:2000],
                 "jan": "",
+                "postage_flag": d.get("postageFlag", ""),  # 0:送料無料 / 1:送料別
             })
         time.sleep(2)  # 新APIのレート制限配慮
     if is_petit:
@@ -127,8 +128,9 @@ def fetch_ranking():
             "shop": d.get("shopName", ""),
             "url": d.get("affiliateUrl") or d.get("itemUrl", ""),
             "image": (d.get("mediumImageUrls") or [{"imageUrl": ""}])[0]["imageUrl"],
-            "caption": d.get("itemCaption", "")[:500],
+            "caption": d.get("itemCaption", "")[:2000],
             "jan": "",
+            "postage_flag": d.get("postageFlag", ""),  # 0:送料無料 / 1:送料別
         })
     return out
 

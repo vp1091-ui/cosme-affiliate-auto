@@ -2,6 +2,7 @@ __pycache__/
 .env
 data/*.json
 !data/.gitkeep
+!data/daily_articles.json
 data/sns_queue/
 data/sns_done/
 .wrangler/
