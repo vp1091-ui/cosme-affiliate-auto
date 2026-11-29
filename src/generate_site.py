@@ -854,8 +854,12 @@ def main():
 <p class="note">{esc(p.get('keyword',''))} ｜ {esc(p.get('shop',''))}</p>
 <p><a href="{rel}">→ この商品の記事を読む</a></p></div>"""
 
-    # 過去のピックアップ記事も同じテンプレートで作り直す (トップ/アーカイブの表示を統一)
-    for d, ids in sorted(history.items()):
+    import time
+
+    # 過去のピックアップ記事も同じテンプレートで作り直す (未生成分は1回あたり最大6件までAI生成)
+    backfill_limit = 6
+    backfill_count = 0
+    for d, ids in sorted(history.items(), reverse=True):
         if d == TODAY.isoformat():
             continue
         day = datetime.date.fromisoformat(d)
@@ -866,18 +870,23 @@ def main():
             q = next((x for x in products if x["id"] == pid), None)
             if not q:
                 continue
-            body, head = daily_article(q, dict(by_kw), cat_index, n, day,
-                                       ai_html=article_cache.get(f"{d}-{n}", ""))
+            cache_key = f"{d}-{n}"
+            allow = backfill_count < backfill_limit
+            past_ai_html, used_ai = get_ai_article(
+                q, dict(by_kw), display_name(q, 60), clean_caption_for_ai(q.get("caption", "")),
+                int(_num(q.get("review_count")) or 0), float(_num(q.get("review_avg")) or 0),
+                int(_num(q.get("price")) or 0), cache_key, article_cache, allow_api=allow)
+            if used_ai:
+                ai_generated += 1
+                backfill_count += 1
+                time.sleep(2)
+            body, head = daily_article(q, dict(by_kw), cat_index, n, day, ai_html=past_ai_html)
             nm = display_name(q, 56)
             fp.write_text(page(
                 f"{nm}｜ピックアップ {day.strftime('%m/%d')}｜{SITE_NAME}",
                 f"{nm}のレビュー・価格と選び方をまとめたピックアップ記事。",
                 body, head, f"{SITE_URL}/daily/{d}-{n}.html", og_image=q.get("image", "")),
                 encoding="utf-8")
-
-    save_article_cache(article_cache)
-    print(f"[ai] 記事キャッシュ {len(article_cache)}件 / 今回AI生成 {ai_generated}件 / APIキー "
-          f"{'あり' if GEMINI_API_KEY else 'なし(フォールバック)'}")
 
     # トップには今日の2件 + 過去直近2件 = 計4記事を並べる
     past_files = [f for f in sorted(daily_dir.glob("*.html"), reverse=True)
