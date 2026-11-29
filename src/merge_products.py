@@ -84,7 +84,7 @@ def main():
                 price = p.get("price", 0) or 999999
                 name = p.get("name", "")
                 lip_bonus = 1 if any(w in name for w in ["リップ", "口紅", "ティント", "グロス", "リップクリーム"]) else 0
-                return (lip_bonus, -(price <= 2000), p.get("review_avg", 0) or 0, p.get("review_count", 0))
+                return (lip_bonus, int(price <= 2000), p.get("review_avg", 0) or 0, p.get("review_count", 0))
             cheap_pool = sorted(cheap_pool, key=_cheap_key, reverse=True)
             for c in cheap_pool:
                 if len([p for p in base if p.get("keyword") == kw]) >= 10:
