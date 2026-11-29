@@ -669,7 +669,7 @@ def call_gemini(prompt):
 
 
 def sanitize_ai_html(fragment):
-　　s = str(fragment or "")
+    s = str(fragment or "")
     s = re.sub(r"```(?:html)?\s*|\s*```", "", s, flags=re.I)   
     s = re.sub(r"<(script|style|a|img|table|div|span|h[12456]|blockquote)[^>]*>.*?</\1>",
                " ", s, flags=re.S | re.I)
