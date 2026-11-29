@@ -525,8 +525,40 @@ def pick_daily(products, history, rng):
     return chosen
 
 
-def daily_article(p, all_products, cat_index, idx=1):
+def product_story(p, g, name, caption, rc, avg, price):
+    """ショップ文をただ引用せず、選ぶ人の視点でまとめた記事本文。"""
+    shop = p.get("shop") or "販売店"
+    kw = p.get("keyword") or "コスメ"
+    caption = html.unescape(caption or "")
+    caption = re.sub(r"#\S+", "", caption)
+    caption = re.sub(r"\s+", " ", caption).strip()
+    sentences = [s.strip() for s in re.split(r"[。！\n]", caption) if s.strip()]
+    quote = "。".join(sentences[:2])
+    if len(quote) > 100:
+        quote = quote[:98] + "…"
+    tip_title, tip_body = g["tips"][0]
+    ing_title, ing_body = g["ingredients"][0]
+    if rc >= 1000:
+        voice = "口コミが多い分、良い声も厳しい声も見つけやすい商品です。"
+    elif rc >= 100:
+        voice = "レビューが増えてきた段階で、使用感の傾向が読み取りやすくなっています。"
+    else:
+        voice = "口コミはまだ多くないので、まずは自分の肌で確認するのが安心です。"
+    if 0 < price <= 2000:
+        price_line = "手を出しやすい価格帯なので、最初の一本として試す人も多いようです。"
+    elif 0 < price <= 5000:
+        price_line = "価格と内容のバランスを見て、続けられるかどうかを判断したいところです。"
+    else:
+        price_line = "少し展開のある価格帯。容量や詰め替えの有無も含めて比べると納得しやすくなります。"
+    return (f"<p>{esc(name)}は、{esc(shop)}が扱う{esc(kw)}です。ショップの説明では「{esc(quote)}」と紹介されています。</p>"
+            f"<p>ただ、説明文を読むだけでは実際の使い心地までは分かりません。{esc(tip_title)}という視点も、選ぶときには押さえておきたいところです。{esc(tip_body)}</p>"
+            f"<p>注目したい成分は{esc(ing_title)}。{esc(ing_body)}評価★{esc(avg)}（{rc:,}件）はあくまで他の人の感想です。{esc(voice)}{esc(price_line)}"
+            f"まずは小さめのサイズから試して、自分のペースで続けられるかを見てみてください。</p>")
+
+
+def daily_article(p, all_products, cat_index, idx=1, day=None):
     """1商品につき、選定理由・比較・口コミ傾向・注意点をまとめた記事を返す。"""
+    day = day or TODAY
     kw = p.get("keyword") or "コスメ"
     g = guide_for(kw)
     name = display_name(p, 60)
@@ -548,7 +580,7 @@ def daily_article(p, all_products, cat_index, idx=1):
     faq = "".join(f"<details><summary>{esc(q)}</summary><p>{esc(a)}</p></details>" for q, a in g["faq"][:3])
     body = f"""<div class="hero"><div class="wrap"><h1>今日のピックアップ：{esc(name)}</h1>
 <p>{esc(kw)} / ★{esc(avg)}（{rc:,}件のレビュー） / {esc(price_s)}</p>
-<p style="font-size:.9em">{TODAY.strftime('%Y年%m月%d日')} 編集部セレクション</p></div></div>
+<p style="font-size:.9em">{day.strftime('%Y年%m月%d日')} 編集部セレクション</p></div></div>
 <div class="wrap"><p class="crumb"><a href="index.html">トップ</a> ＞ <a href="daily.html">今日のピックアップ</a> ＞ {esc(display_name(p, 30))}</p>
 <div class="detail"><div>{img}</div><div>
 <p class="lead" style="font-size:1.05em;font-weight:bold">今日はこの商品を取り上げます。レビュー{rc:,}件・評価★{esc(avg)}と、同じカテゴリの中でも多くの人の意見が集まっている一品です。</p>
@@ -562,9 +594,9 @@ def daily_article(p, all_products, cat_index, idx=1):
 </ul>
 <h2 class="sec">失敗しないために確認したい3点</h2>
 <ol>{tips}</ol>
-<h2 class="sec">ショップの説明から読み取れること</h2>
-<p>{esc(caption) if caption else '商品の詳細はリンク先の販売ページでご確認ください。'}</p>
-<p class="note">出典: 販売店の掲載文を自動引用（薬機法に配慮し一部言い換えあり）</p>
+<h2 class="sec">商品について</h2>
+{product_story(p, g, name, caption, rc, avg, price)}
+<p class="note">ショップの掲載文をもとに編集部が読み解きました（薬機法に配慮し一部言い換えあり）</p>
 <h2 class="sec">同カテゴリの商品と比べる</h2>
 {compare}
 <p><a href="cat-{cat_index.get(kw, 0)}.html">→ {esc(kw)}のランキングをすべて見る</a></p>
@@ -573,7 +605,7 @@ def daily_article(p, all_products, cat_index, idx=1):
 <p><a href="daily.html">← 今日のピックアップ一覧へ</a> ｜ <a href="index.html">トップへ</a></p>
 </div>"""
     ld = {"@context": "https://schema.org", "@type": "Product", "name": name,
-          "url": canonical_url(f"{SITE_URL}/daily/{TODAY.isoformat()}-{idx}.html"),
+          "url": canonical_url(f"{SITE_URL}/daily/{day.isoformat()}-{idx}.html"),
           "image": p.get("image", ""), "description": caption[:200],
           "offers": {"@type": "Offer", "priceCurrency": "JPY", "price": price,
                      "availability": "https://schema.org/InStock"}}
@@ -666,6 +698,43 @@ def main():
 <p class="note">{esc(p.get('keyword',''))} ｜ {esc(p.get('shop',''))}</p>
 <p><a href="{rel}">→ この商品の記事を読む</a></p></div>"""
 
+    # 過去のピックアップ記事も同じテンプレートで作り直す (トップ/アーカイブの表示を統一)
+    for d, ids in sorted(history.items()):
+        if d == TODAY.isoformat():
+            continue
+        day = datetime.date.fromisoformat(d)
+        for n, pid in enumerate(ids, 1):
+            fp = daily_dir / f"{d}-{n}.html"
+            if not fp.exists():
+                continue
+            q = next((x for x in products if x["id"] == pid), None)
+            if not q:
+                continue
+            body, head = daily_article(q, dict(by_kw), cat_index, n, day)
+            nm = display_name(q, 56)
+            fp.write_text(page(
+                f"{nm}｜ピックアップ {day.strftime('%m/%d')}｜{SITE_NAME}",
+                f"{nm}のレビュー・価格と選び方をまとめたピックアップ記事。",
+                body, head, f"{SITE_URL}/daily/{d}-{n}.html", og_image=q.get("image", "")),
+                encoding="utf-8")
+
+    # トップには今日の2件 + 過去直近2件 = 計4記事を並べる
+    past_files = [f for f in sorted(daily_dir.glob("*.html"), reverse=True)
+                  if not f.name.startswith(TODAY.isoformat())]
+    for fp in past_files[:2]:
+        ptxt = fp.read_text(encoding="utf-8")
+        mm = re.search(r"<h1>今日のピックアップ：([^<]+)</h1>", ptxt)
+        title = mm.group(1) if mm else fp.stem
+        mi = re.search(r'<div class="detail"><div><img src="([^"]+)"', ptxt)
+        img_url = mi.group(1) if mi else ""
+        rel = f"daily/{fp.name}"
+        img = (f'<a href="{rel}"><img src="{esc(img_url)}" alt="{esc(title)}" loading="lazy"></a>'
+               if img_url else "")
+        daily_cards += f"""<div class="daily-card">{img}
+<h3><a href="{rel}">{esc(title)}</a></h3>
+<p class="note">{esc(fp.name[:10])}のピックアップ記事</p>
+<p><a href="{rel}">→ この商品の記事を読む</a></p></div>"""
+
     index_body = hero + f"""<div class="wrap">
 <section class="column-promo">
 <h2>📝 特集コラム｜失敗しないコスメの選び方</h2>
@@ -674,8 +743,8 @@ def main():
 <p><a href="articles.html">→ すべての特集コラムを見る</a></p>
 </section>
 <h2 class="sec">悩み別に探す</h2><div class="chips">{chips}</div>
-<h2 class="sec">📌 今日のピックアップ記事（2商品）</h2>
-<p class="note">毎日2商品を、これまでのピックアップと極力被らないように選んで記事にしています。ランキングは <a href="ranking.html">こちら</a> からご覧ください。</p>
+<h2 class="sec">📌 ピックアップ記事（今日2件＋過去2件）</h2>
+<p class="note">毎日2商品を、これまでのピックアップと極力被らないように選んで記事にしています。下2件は最近の記事です。ランキングは <a href="ranking.html">こちら</a> からご覧ください。</p>
 <div class="daily-grid">{daily_cards}</div>
 <p><a href="daily.html">→ 過去のピックアップ記事をすべて見る</a></p>
 <p><a href="ranking.html">👑 総合ランキングはこちら →</a></p>
