@@ -669,6 +669,7 @@ def call_gemini(prompt):
 
 
 def sanitize_ai_html(fragment):
+    s = re.sub(r"```(?:html)?\s*|\s*```", "", s, flags=re.I)
     s = str(fragment or "")
     s = re.sub(r"<(script|style|a|img|table|div|span|h[12456]|blockquote)[^>]*>.*?</\1>",
                " ", s, flags=re.S | re.I)
@@ -720,7 +721,7 @@ def daily_article(p, all_products, cat_index, idx=1, day=None, ai_html=None):
     tips = "".join(f"<li><strong>{esc(t)}</strong>：{esc(d)}</li>" for t, d in g["tips"][:3])
     faq = "".join(f"<details><summary>{esc(q)}</summary><p>{esc(a)}</p></details>" for q, a in g["faq"][:3])
     if ai_html:
-        editorial = f"""<h2 class="sec">編集部のレビュー（AI生成）</h2>
+        editorial = f"""<h2 class="sec">編集部のレビュー </h2>
 {ai_html}
 <p class="note">公開情報をもとにAIが作成し、薬機法の表現を確認しています。</p>"""
     else:
