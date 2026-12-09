@@ -75,7 +75,9 @@ sns:
   # 代り映え対策: 商品候補を全件から選び、カテゴリをローテーションする
   affiliate_history_days: 10      # 直近この日数で投稿した商品は除外 (sns/*.md で管理)
   affiliate_min_review_count: 10  # これ未満のレビュー数は候補外
-  affiliate_top_ratio: 0.7        # カテゴリ内上位◯割を中心に抽選 (残りも低確率で当たる)
+  affiliate_top_ratio: 0.6        # カテゴリ内上位6割 / それ以外4割の比率で抽選
+  # コピペ用下書きは1日15件 (自動投稿キューは max_posts_per_day の7件まで)
+  draft_posts_per_day: 15
   hashtags:
     - "#コスメ #プチプラ #美容垢さんと繋がりたい"
     - "#プチプラコスメ #スキンケア #コスメ好き"

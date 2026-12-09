@@ -4,7 +4,7 @@
 「毎日同じ商品ばかり」を解消。
 日常つぶやき: アフィリリンク/PR表記なしの普通の投稿を1日2件追加。
 """
-import json, re, os, random, pathlib, datetime
+import json, re, os, random, pathlib, datetime, unicodedata
 from datetime import timedelta
 import yaml
 
@@ -22,6 +22,27 @@ QUEUE = DATA / "sns_queue"
 QUEUE.mkdir(exist_ok=True)
 
 NG = ["治る", "治す", "シミが消える", "シワが消える", "痩せる", "美白になる", "アトピーが治る", "効果絶大", "100%"]
+
+# SNS投稿から除外する商品キーワード (keyword / name の両方をチェック)
+EXCLUDE_SNS_KEYWORDS = ["シャンプー"]
+
+
+def is_excluded_product(p):
+    text = f"{p.get('keyword', '')} {p.get('name', '')}"
+    return any(w in text for w in EXCLUDE_SNS_KEYWORDS)
+
+
+def normalize_name(s):
+    """商品名の表記ゆれを消して比較用のキーにする。"""
+    s = unicodedata.normalize("NFKC", str(s or ""))
+    s = re.sub(r"[\s\u3000]+", "", s)
+    s = re.sub(r"[^\w\u3040-\u30ff\u4e00-\u9fff]", "", s)
+    return s.lower()
+
+
+def posted_name_key(p):
+    """sns/*.md に書かれる short_name と同じ形をキーにする。"""
+    return normalize_name(short_name(p.get("name", ""), 48))
 
 def clean(s: str) -> str:
     for w in NG:
@@ -155,18 +176,23 @@ def category_of(p: dict) -> str:
     return kw.split()[0] if kw.split() else "スキンケア"
 
 
-def recent_posted_ids(days: int) -> set:
-    """直近N日ぶんの投稿済み商品ID。sns/*.md はGitHubにcommitされるので
-    Actions上でも履歴が残る。"""
-    ids = set()
+def recent_posted_names(days: int = 30) -> set:
+    """直近N日分の sns/YYYY-MM-DD.md から投稿済み商品名を正規化して返す。
+
+    products.json の id は毎日振り直されるため、IDではなく商品名で重複を防ぐ。
+    """
+    names = set()
     for d in range(1, days + 1):
         day = (today() - timedelta(days=d)).isoformat()
         md = BASE / "sns" / f"{day}.md"
-        if md.exists():
-            ids |= set(re.findall(r"product-(\d+)", md.read_text(encoding="utf-8")))
-        for f in QUEUE.glob(f"{day}_product-*.txt"):
-            ids.add(f.name.split("_")[1].replace("product-", "").replace(".txt", ""))
-    return ids
+        if not md.exists():
+            continue
+        text = md.read_text(encoding="utf-8")
+        for raw in re.findall(r"^■\s*対象商品：(.+)$", text, flags=re.M):
+            key = normalize_name(raw)
+            if key:
+                names.add(key)
+    return names
 
 
 def recent_chat_ids(days: int) -> set:
@@ -182,8 +208,12 @@ def recent_chat_ids(days: int) -> set:
     return ids
 
 
-def _round_robin(cands, n, rng, exclude_ids, top_ratio):
-    """カテゴリをシャッフルして1カテゴリ1件ずつ選ぶ (同じカテゴリが一日に集中しない)。"""
+def _round_robin(cands, n, rng, exclude_names, top_ratio):
+    """カテゴリをシャッフルして1カテゴリ1件ずつ選ぶ (同じカテゴリが一日に集中しない)。
+
+    exclude_names は正規化済みの商品名セット。上位 top_ratio とそれ以外を
+    バランスよく混ぜて、いつも同じ商品だけが選ばれるのを防ぐ。
+    """
     by_kw = {}
     for p in cands:
         by_kw.setdefault(p.get("keyword") or "その他", []).append(p)
@@ -192,6 +222,8 @@ def _round_robin(cands, n, rng, exclude_ids, top_ratio):
     cats = list(by_kw)
     rng.shuffle(cats)
     picks = []
+    used_names = set()
+    lower_prob = 1.0 - top_ratio
     for _ in range(len(cats) + 3):
         if len(picks) >= n:
             break
@@ -200,31 +232,34 @@ def _round_robin(cands, n, rng, exclude_ids, top_ratio):
             if len(picks) >= n:
                 break
             pool = [p for p in by_kw[kw]
-                    if str(p["id"]) not in exclude_ids and p["id"] not in {q["id"] for q in picks}]
+                    if posted_name_key(p) not in exclude_names
+                    and posted_name_key(p) not in used_names]
             if not pool:
                 continue
             top = max(1, int(len(pool) * top_ratio))
-            # 8割は上位層、2割は下位層からも拾って固定化を防ぐ
-            chosen = (rng.choice(pool[top:]) if len(pool) > top and rng.random() < 0.2
+            chosen = (rng.choice(pool[top:]) if len(pool) > top and rng.random() < lower_prob
                       else rng.choice(pool[:top]))
             picks.append(chosen)
+            used_names.add(posted_name_key(chosen))
             progressed = True
         if not progressed:
             break
     return picks
 
 
-def pick_affiliate(products, n, rng, exclude_ids, min_reviews, top_ratio):
+def pick_affiliate(products, n, rng, exclude_names, min_reviews, top_ratio):
     """レビュー下限を満たす全商品から、カテゴリ横断でn件選ぶ。"""
     cands = [p for p in products
-             if (p.get("review_count", 0) or 0) >= min_reviews and (p.get("price", 0) or 0) > 0]
+             if not is_excluded_product(p)
+             and (p.get("review_count", 0) or 0) >= min_reviews
+             and (p.get("price", 0) or 0) > 0]
     if not cands:
-        cands = list(products)
-    picks = _round_robin(cands, n, rng, exclude_ids, top_ratio)
+        cands = [p for p in products if not is_excluded_product(p)]
+    picks = _round_robin(cands, n, rng, exclude_names, top_ratio)
     if len(picks) < n:
-        # 履歴除外で足りない場合は除外なしで補充
-        used = {p["id"] for p in picks}
-        rest = [p for p in cands if p["id"] not in used]
+        # 履歴除外で足りない場合は除外なしで補充 (同一日内の重複は避ける)
+        used = {posted_name_key(p) for p in picks}
+        rest = [p for p in cands if posted_name_key(p) not in used]
         picks += _round_robin(rest, n - len(picks), rng, set(), top_ratio)
     return picks
 
@@ -299,30 +334,39 @@ def main():
     sns_cfg = CFG.get("sns", {})
     rng = random.Random(today().isoformat())
     n_posts = int(sns_cfg.get("max_posts_per_day", 7))
+    n_drafts = int(sns_cfg.get("draft_posts_per_day", 15))
     n_chat = int(sns_cfg.get("chat_posts_per_day", 2))
     history_days = int(sns_cfg.get("affiliate_history_days", 10))
     min_reviews = int(sns_cfg.get("affiliate_min_review_count", 10))
-    top_ratio = float(sns_cfg.get("affiliate_top_ratio", 0.7))
+    top_ratio = float(sns_cfg.get("affiliate_top_ratio", 0.6))
     site = os.getenv("SITE_URL", CFG["site"]["url"]).rstrip("/")
 
-    # ---- アフィリ投稿: 直近の投稿商品を除外し、カテゴリを均等に回す ----
-    recent_ids = recent_posted_ids(history_days)
-    picks = pick_affiliate(products, n_posts, rng, recent_ids, min_reviews, top_ratio)
-    print(f"[posts] アフィリ候補: 全{len(products)}件 / 直近{history_days}日除外{len(recent_ids)}件 -> {len(picks)}件")
+    # ---- アフィリ投稿: 直近30日分の商品名を除外し、カテゴリを均等に回す ----
+    recent_names = recent_posted_names(30)
+    picks_all = pick_affiliate(products, n_drafts, rng, recent_names, min_reviews, top_ratio)
+    picks = picks_all[:n_posts]  # 自動投稿キューは従来どおり先頭7件まで
+    print(f"[posts] アフィリ候補: 全{len(products)}件 / 直近30日除外{len(recent_names)}名 -> "
+          f"下書き{len(picks_all)}件 (自動投稿キュー{len(picks)}件)")
 
-    bundle = [f"# SNS原稿 {today().isoformat()}（コピペ用 アフィリ{len(picks)}件＋日常{n_chat}件）", "",
+    bundle = [f"# SNS原稿 {today().isoformat()}（コピペ用 アフィリ下書き{len(picks_all)}件＋日常{n_chat}件）", "",
               "アフィリ本投稿の目安: ①7:30 ②9:30 ③12:15 ④15:00 ⑤18:00 ⑥20:00 ⑦21:30",
+              "※ コピペ用は15件の中から選んでください。自動投稿キューは先頭7件のみです。",
               "※ 本投稿の直後に【リプライ】を返信してください (リンクはリプライ側だけ)",
               "日常つぶやきの目安: ⑧12:45 ⑨22:30 (PRなし・リンクなしの普通の投稿)", "",
               "## ■ アフィリエイト投稿 (本投稿＝リンクなし / リプライ＝リンクあり)", ""]
-    for i, p in enumerate(picks, 1):
+    for i, p in enumerate(picks_all, 1):
         main_text = build_main_post(p, rng)
         reply_text = build_reply_text(p, site)
-        # 本投稿は product-*.txt、リプライは zzz_reply-*.txt (自動投稿時に本投稿→リプライの順)
-        (QUEUE / f"{today().isoformat()}_product-{p['id']}.txt").write_text(main_text, encoding="utf-8")
-        (QUEUE / f"{today().isoformat()}_zzz_reply-{p['id']}.txt").write_text(reply_text, encoding="utf-8")
+        if i <= n_posts:
+            # 本投稿は product-*.txt、リプライは zzz_reply-*.txt (自動投稿時に本投稿→リプライの順)
+            (QUEUE / f"{today().isoformat()}_product-{p['id']}.txt").write_text(main_text, encoding="utf-8")
+            (QUEUE / f"{today().isoformat()}_zzz_reply-{p['id']}.txt").write_text(reply_text, encoding="utf-8")
         name = short_name(p["name"], 48)
-        bundle += [f"■ 対象商品：{name}", "",
+        rc = int(_num(p.get("review_count")))
+        avg = float(_num(p.get("review_avg")))
+        pr = int(_num(p.get("price")))
+        memo = f"[{i}/{len(picks_all)}] 【{category_of(p)}】 ★{avg}({rc:,}件) / {pr:,}円"
+        bundle += [memo, f"■ 対象商品：{name}", "",
                    "--- 【本投稿】（このままコピーして投稿・URLなし） ---", main_text, "",
                    "--- 【リプライ】（本投稿に返信して投稿・リンクあり） ---", reply_text, "",
                    f"商品ページ: {site}/product-{p['id']}",
@@ -334,12 +378,16 @@ def main():
     if len(chat_pool) < n_chat:
         chat_pool = list(range(len(CHAT_TEMPLATES)))
     chat_ids = rng.sample(chat_pool, min(len(chat_pool), n_chat))
+    chat_source = [p for p in (picks_all or products) if not is_excluded_product(p)]
+    if not chat_source:
+        chat_source = [p for p in products if not is_excluded_product(p)]
     bundle += ["## ■ 日常つぶやき (アフィリなし・PRなしの普通の投稿)", ""]
     chat_times = ["12:45", "22:30"]
     for i, idx in enumerate(chat_ids, 1):
         text = CHAT_TEMPLATES[idx]
         if "{cat}" in text:
-            text = text.replace("{cat}", category_of(rng.choice(picks or products)))
+            cat = category_of(rng.choice(chat_source)) if chat_source else "スキンケア"
+            text = text.replace("{cat}", cat)
         if rng.random() < float(sns_cfg.get("chat_hashtag_rate", 0.6)):
             tags = sns_cfg.get("chat_hashtags", [])
             if tags:
@@ -355,7 +403,8 @@ def main():
     sns_dir = BASE / "sns"
     sns_dir.mkdir(exist_ok=True)
     (sns_dir / f"{today().isoformat()}.md").write_text("\n".join(bundle), encoding="utf-8")
-    print(f"[posts] 記事 {len(CFG['keywords'])}件 + アフィリ原稿 {len(picks)}件 + 日常つぶやき {len(chat_ids)}件 生成")
+    print(f"[posts] 記事 {len(CFG['keywords'])}件 + アフィリ下書き {len(picks_all)}件 "
+          f"(キュー{len(picks)}件) + 日常つぶやき {len(chat_ids)}件 生成")
 
 if __name__ == "__main__":
     main()
