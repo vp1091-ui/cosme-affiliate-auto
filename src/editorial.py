@@ -6,6 +6,7 @@ import json
 import pathlib
 import re
 import statistics
+import traceback
 
 import requests
 
@@ -323,6 +324,17 @@ def call_gemini(prompt, api_key, model, temperature=0.4):
 def get_editorial_html(product, all_products, config, api_key, model, today,
                        allow_api=True, call_fn=None):
     """キャッシュ優先で編集記事HTMLを返す。失敗時は空文字でフォールバックさせる。"""
+    try:
+        return _get_editorial_html(product, all_products, config, api_key, model, today,
+                                   allow_api=allow_api, call_fn=call_fn)
+    except Exception:
+        print("[editorial] 生成失敗、定型記事へフォールバック", flush=True)
+        traceback.print_exc()
+        return "", False
+
+
+def _get_editorial_html(product, all_products, config, api_key, model, today,
+                        allow_api=True, call_fn=None):
     editorial = config.get("editorial", {}) or {}
     if not editorial.get("enabled", True):
         return "", False
@@ -346,6 +358,15 @@ def get_editorial_html(product, all_products, config, api_key, model, today,
 
 
 def cached_editorial_html(product, config, today):
+    try:
+        return _cached_editorial_html(product, config, today)
+    except Exception:
+        print("[editorial] キャッシュ表示失敗", flush=True)
+        traceback.print_exc()
+        return ""
+
+
+def _cached_editorial_html(product, config, today):
     markdown, _ = load_cached(product, config, today)
     if not markdown:
         return ""
