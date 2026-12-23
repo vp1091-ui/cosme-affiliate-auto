@@ -451,6 +451,11 @@ def detail(p, src_label, related, rank_in_cat=0, cat_total=0, editorial_html="")
     except Exception:
         pass
     rel = "".join(card(r) for r in related[:4])
+    # Python 3.11 (CI) では f""" の中に同じ引用符の f""" を入れられないため、先に組み立てる
+    fallback_html = f"""<h2 class="sec">ショップによる商品説明</h2><p>{esc(desc) if desc else '商品説明はリンク先の販売ページでご確認ください。'}</p>
+<p class="note">出典: 販売店の掲載文を自動引用 (薬機法に配慮し一部言い換えあり)</p>
+<h2 class="sec">この商品を選ぶときのチェックポイント</h2>
+{product_advice(p)}"""
     body = f"""<div class="hero"><div class="wrap"><h1>{esc(display_name(p, 46))}</h1>
 <p><span class="stars">{stars(p.get('review_avg'))}</span> {esc(p.get('review_avg',0))} ({esc(p.get('review_count',0))}件のレビュー) / {esc(price)}</p></div></div>
 <div class="wrap"><p><a href="index.html">← トップへ</a> ｜ {esc(p.get('keyword',''))}</p>
@@ -461,10 +466,7 @@ def detail(p, src_label, related, rank_in_cat=0, cat_total=0, editorial_html="")
 <ul><li>{rank_line}</li><li>レビュー {esc(p.get('review_count',0))}件・評価★{esc(p.get('review_avg',0))}</li>
 <li>参考価格 {esc(price)} / 販売店 {esc(p.get('shop',''))}</li></ul>
 <div class="cta">{review_btn}<p class="note">良い評価・厳しい評価の内訳は、楽天のレビュー欄 (高評価順・低評価順に並替可) で確認できます</p></div>
-{editorial_html if editorial_html else f"""<h2 class="sec">ショップによる商品説明</h2><p>{esc(desc) if desc else '商品説明はリンク先の販売ページでご確認ください。'}</p>
-<p class="note">出典: 販売店の掲載文を自動引用 (薬機法に配慮し一部言い換えあり)</p>
-<h2 class="sec">この商品を選ぶときのチェックポイント</h2>
-{product_advice(p)}"""}
+{editorial_html if editorial_html else fallback_html}
 <h2 class="sec">同じ悩みの人気商品</h2><div class="cards">{rel}</div></div>"""
     head = '<script type="application/ld+json">' + json.dumps(ld, ensure_ascii=False) + "</script>"
     return page(f"{display_name(p, 44)}の口コミ・最安値 | {SITE_NAME}",
@@ -601,6 +603,11 @@ def daily_article(p, all_products, cat_index, idx=1, day=None, ai_html=None):
 <h2 class="sec">商品について</h2>
 {product_story(p, g, name, caption, rc, avg, price)}
 <p class="note">ショップの掲載文をもとに編集部が読み解きました（薬機法に配慮し一部言い換えあり）</p>"""
+    # Python 3.11 (CI) 対応: ネストした f""" を避けて先に組み立てる
+    compare_html = "" if ai_html else f"""<h2 class="sec">同カテゴリの商品と比べる</h2>
+{compare}
+<p><a href="cat-{cat_index.get(kw, 0)}.html">→ {esc(kw)}のランキングをすべて見る</a></p>
+<h2 class="sec">よくある質問</h2><div class="faq">{faq}</div>"""
     body = f"""<div class="hero"><div class="wrap"><h1>今日のピックアップ：{esc(name)}</h1>
 <p>{esc(kw)} / ★{esc(avg)}（{rc:,}件のレビュー） / {esc(price_s)}</p>
 <p style="font-size:.9em">{day.strftime('%Y年%m月%d日')} 編集部セレクション</p></div></div>
@@ -610,10 +617,7 @@ def daily_article(p, all_products, cat_index, idx=1, day=None, ai_html=None):
 <div class="cta">{btns(p)}<p class="note">最新の価格・在庫・ポイントはリンク先でご確認ください。PR: 当サイトはアフィリエイト広告を利用しています。</p></div>
 </div></div>
 {editorial}
-{"" if ai_html else f"""<h2 class="sec">同カテゴリの商品と比べる</h2>
-{compare}
-<p><a href="cat-{cat_index.get(kw, 0)}.html">→ {esc(kw)}のランキングをすべて見る</a></p>
-<h2 class="sec">よくある質問</h2><div class="faq">{faq}</div>"""}
+{compare_html}
 <p class="note">化粧品の効果には個人差があります。断定的な効果はうたっていません。肌に合わない場合は使用を中止してください。</p>
 <p><a href="daily.html">← 今日のピックアップ一覧へ</a> ｜ <a href="index.html">トップへ</a></p>
 </div>"""
