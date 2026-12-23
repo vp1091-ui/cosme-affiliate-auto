@@ -96,3 +96,10 @@ py src/run_all.py
 - src/generate_posts.py: 記事雛形 + SNS原稿 (アフィリのバリエーション化 + 日常つぶやき生成)
 - src/post_sns.py: X自動投稿 (任意)
 - src/run_all.py: 一括実行
+
+
+## 9. 固定商品IDと編集記事 (2026-12-23)
+- 商品URLのIDは並び順ではなく、楽天の店舗コード＋商品コードから作る固定IDを使う。移行時点の旧 `product-N` は、対応が分かる商品だけ新URLへリダイレクトする。
+- 編集プロンプトは `prompts/editorial.md` で管理し、`src/editorial.py` が比較候補選定、生成、検証、Markdown保存、HTML変換を行う。
+- 記事は既存ワークフローでcommitされる `data/daily_articles.json` に、固定IDをキーとして商品単位で保存する。価格が10%以上変わるかプロンプト版が変わった場合だけ再生成する。
+- 検証に落ちた記事は公開せず、従来の定型記事へフォールバックする。初期設定では日替わり記事2本だけが対象。

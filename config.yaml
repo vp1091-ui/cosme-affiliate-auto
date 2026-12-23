@@ -100,3 +100,13 @@ sns:
   reply_include_rakuten: true
   # Xが古いプレビューをキャッシュしている場合に備え、日付クエリを付けて再スクレイプさせる
   reply_cache_buster: true
+
+# 編集プロンプトによる記事生成。まず日替わり2本だけに適用する
+editorial:
+  enabled: true
+  prompt_path: "prompts/editorial.md"
+  prompt_version: "2026-12-23"
+  daily_limit: 2
+  product_page_limit: 0
+  temperature: 0.4
+  regenerate_price_diff_ratio: 0.10
