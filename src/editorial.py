@@ -130,6 +130,8 @@ def build_prompt(config, article_input):
         + "\n\n## 今回の入力\n\n```json\n"
         + json.dumps(article_input, ensure_ascii=False, indent=2)
         + "\n```\n\nMarkdown本文だけを出力してください。コードフェンスで囲まないでください。"
+        + "\n比較商品がある場合は、入力の comparison.name を表記そのままで本文中に最低1回書いてください。"
+        + "\n数値は入力にあるものだけを使い、入力にない数値を書かないでください。"
     )
 
 
@@ -171,7 +173,11 @@ def validate_article(markdown, article_input):
         problems.append("同じ文の重複")
     comparison = article_input.get("comparison")
     if comparison and comparison.get("name") not in text:
-        problems.append("比較商品名が本文にない")
+        # 長い商品名は略して書かれることが多い。特徴的な中核語があれば合格とする。
+        core = re.split(r"[\s【】\[\]（）()｜|/・…]+", str(comparison.get("name") or ""))
+        core = [c for c in core if len(c) >= 4]
+        if not any(c in text for c in core):
+            problems.append("比較商品名が本文にない")
     allowed = _numbers_in(article_input) | {1.0, 2.0, 3.0}
     # 丸めた容量あたり価格とカテゴリ平均を許容する。
     allowed |= {round(value, 1) for value in list(allowed)}
@@ -349,6 +355,13 @@ def _get_editorial_html(product, all_products, config, api_key, model, today,
             text, api_key, model, float(editorial.get("temperature", 0.4))))
         markdown = re.sub(r"^```(?:markdown)?\s*|\s*```$", "", caller(prompt).strip(), flags=re.I)
         problems = validate_article(markdown, article_input)
+        if problems:
+            print(f"[editorial] 検証NG {product.get('id')}: {'; '.join(problems)} / 1回だけ再生成", flush=True)
+            retry_prompt = (prompt + "\n\n前回の出力は次の理由で不合格でした: "
+                            + "; ".join(problems)
+                            + "\nこれらをすべて直して、Markdown本文だけを最初から出力し直してください。")
+            markdown = re.sub(r"^```(?:markdown)?\s*|\s*```$", "", caller(retry_prompt).strip(), flags=re.I)
+            problems = validate_article(markdown, article_input)
         if problems:
             print(f"[editorial] 検証NG {product.get('id')}: {'; '.join(problems)}")
             return "", False
