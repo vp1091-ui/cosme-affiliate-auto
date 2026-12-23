@@ -7,6 +7,7 @@ import yaml
 import requests
 
 from content import clean_product_name, guide_for, GUIDES
+from editorial import cached_editorial_html, get_editorial_html
 
 try:
     from load_env import load_env
@@ -28,8 +29,6 @@ YM = TODAY.strftime("%Y年%m月")
 # Gemini による日替わり記事生成 (未設定なら既存の product_story() にフォールバック)
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
-ARTICLE_CACHE = DATA / "daily_articles.json"
-AI_NG = ["治る", "治す", "消える", "確実に効く", "100%", "効果絶大", "痩せる"]
 
 # 正規URL: https://mitekosu.com/... (wwwなし・.htmlなし)
 # ホスティング側で .html -> 拡張子なし の301が効いているため、それに合わせる
@@ -437,7 +436,7 @@ def product_advice(p):
             f"<li><strong>{esc(ing[0])}</strong>：{esc(ing[1])}</li></ul>")
 
 
-def detail(p, src_label, related, rank_in_cat=0, cat_total=0):
+def detail(p, src_label, related, rank_in_cat=0, cat_total=0, editorial_html=""):
     price = f'{p["price"]:,}円' if p.get("price") else "価格はリンク先で確認"
     desc = excerpt(p.get("caption", ""))
     rank_line = f"「{esc(p.get('keyword',''))}」カテゴリで{rank_in_cat}位／{cat_total}商品中" if rank_in_cat else ""
@@ -462,10 +461,10 @@ def detail(p, src_label, related, rank_in_cat=0, cat_total=0):
 <ul><li>{rank_line}</li><li>レビュー {esc(p.get('review_count',0))}件・評価★{esc(p.get('review_avg',0))}</li>
 <li>参考価格 {esc(price)} / 販売店 {esc(p.get('shop',''))}</li></ul>
 <div class="cta">{review_btn}<p class="note">良い評価・厳しい評価の内訳は、楽天のレビュー欄 (高評価順・低評価順に並替可) で確認できます</p></div>
-<h2 class="sec">ショップによる商品説明</h2><p>{esc(desc) if desc else '商品説明はリンク先の販売ページでご確認ください。'}</p>
+{editorial_html if editorial_html else f"""<h2 class="sec">ショップによる商品説明</h2><p>{esc(desc) if desc else '商品説明はリンク先の販売ページでご確認ください。'}</p>
 <p class="note">出典: 販売店の掲載文を自動引用 (薬機法に配慮し一部言い換えあり)</p>
 <h2 class="sec">この商品を選ぶときのチェックポイント</h2>
-{product_advice(p)}
+{product_advice(p)}"""}
 <h2 class="sec">同じ悩みの人気商品</h2><div class="cards">{rel}</div></div>"""
     head = '<script type="application/ld+json">' + json.dumps(ld, ensure_ascii=False) + "</script>"
     return page(f"{display_name(p, 44)}の口コミ・最安値 | {SITE_NAME}",
@@ -564,140 +563,6 @@ def product_story(p, g, name, caption, rc, avg, price):
 
 
 # ===== Gemini による記事生成とキャッシュ =====
-def load_article_cache():
-    try:
-        if ARTICLE_CACHE.exists():
-            return json.loads(ARTICLE_CACHE.read_text(encoding="utf-8"))
-    except Exception:
-        pass
-    return {}
-
-
-def save_article_cache(cache):
-    try:
-        ARTICLE_CACHE.parent.mkdir(exist_ok=True)
-        ARTICLE_CACHE.write_text(json.dumps(cache, ensure_ascii=False, indent=2), encoding="utf-8")
-    except Exception as e:
-        print(f"[ai] キャッシュ保存失敗: {type(e).__name__}")
-
-
-def clean_caption_for_ai(caption, limit=1200):
-    """HTMLタグ・販促ノイズを落として、AIに渡す事実だけを残す。"""
-    s = html.unescape(str(caption or ""))
-    s = re.sub(r"<[^>]+>", " ", s)
-    s = re.sub(r"【[^】]{0,80}】", " ", s)
-    s = re.sub(r"ポイント(?:最大)?\s*\d+\s*倍|P\d+\s*倍|\d+\s*%\s*OFF|送料無料|クーポン|セール|SALE",
-               " ", s, flags=re.I)
-    s = re.sub(r"[＼＃#※★☆]", " ", s)
-    s = re.sub(r"\s+", " ", s).strip()
-    return s[:limit]
-
-
-def category_stats(p, all_products):
-    """同カテゴリの価格・評価の統計と上位3商品のスペックを返す。"""
-    kw = p.get("keyword") or "コスメ"
-    items = list(all_products.get(kw, []))
-    priced = [int(_num(q.get("price")) or 0) for q in items if int(_num(q.get("price")) or 0) > 0]
-    prices = sorted(priced) or [0]
-    avg_price = sum(prices) / len(prices)
-    median_price = prices[len(prices) // 2]
-    avg_rating = (sum(float(_num(q.get("review_avg")) or 0) for q in items) / len(items)) if items else 0.0
-    price = int(_num(p.get("price")) or 0)
-    diff = price - avg_price
-    top3 = sorted(items, key=lambda x: -int(_num(x.get("review_count")) or 0))[:3]
-    specs = "\n".join(
-        f"- {display_name(q, 40)} / ★{q.get('review_avg', 0)} / {q.get('review_count', 0)}件 / {int(_num(q.get('price')) or 0):,}円"
-        for q in top3)
-    flag = str(p.get("postage_flag", "")).strip()
-    postage = "送料無料" if flag in ("0", "0.0") else ("送料別" if flag in ("1", "1.0") else "送料の記載なし")
-    return {"avg_price": avg_price, "median_price": median_price, "avg_rating": avg_rating,
-            "diff": diff, "specs": specs, "postage": postage, "count": len(items)}
-
-
-def build_ai_prompt(p, name, caption, rc, avg, price, stats, shop):
-    kw = p.get("keyword") or "コスメ"
-    diff = stats["diff"]
-    relation = "平均より安い" if diff < 0 else ("平均より高い" if diff > 0 else "平均と同程度")
-    return f"""あなたは日本のコスメ比較サイト「みてコス」の編集者です。以下の【事実】だけを使って、日本語で1,200〜1,600文字の商品レビュー記事を書いてください。
-
-【事実】
-- 商品名: {name}
-- カテゴリ: {kw}
-- 価格: {price:,}円 ({relation}。カテゴリ平均 {stats['avg_price']:,.0f}円 / 中央値 {stats['median_price']:,}円、差 {diff:+,.0f}円)
-- 送料: {stats['postage']}
-- 評価: ★{avg} / レビュー{rc:,}件 (カテゴリ平均評価 ★{stats['avg_rating']:.2f})
-- ショップ: {shop}
-- ショップ記載の仕様・成分 (ここに書かれたことだけを事実として扱う): {caption}
-- 同カテゴリでレビュー件数が多い上位3商品:
-{stats['specs']}
-
-【記事の構成】必ず以下の順で、各見出しを <h3> タグで出力してください。
-1. <h3>なぜこの商品に注目するか</h3> — 価格・レビュー数・平均との差から自然な導入文を2〜3段落
-2. <h3>この商品が向いている人・向かない人</h3> — 向いている人3名、向かない人3名をそれぞれ <ul><li> で。価格・仕様・レビュー傾向から客観的に
-3. <h3>注目ポイントと成分・仕様の解説</h3> — 上記のショップ記載にある事実のみを抽出して解説。記載のない効果・成分は絶対に書かない
-4. <h3>同カテゴリ内での立ち位置</h3> — 平均価格・中央値・上位3商品と具体的に比較し、コスパと評価の位置を説明
-5. <h3>購入前にチェックしたい注意点</h3> — 送料、容量、香り、使い方など、事実から読み取れる注意点を3〜5項目
-
-【ルール】
-- 出力は HTML の断片のみ。<h3><p><ul><ol><li><strong> 以外のタグは使わない
-- 薬機法に配慮し、「治る」「消える」「確実に効く」「100%」「痩せる」「効果絶大」などの断定的・誇大な表現は禁止
-- 数値は上記の事実をそのまま使い、勝手な数値や創作したレビューは書かない
-- 一人称は使わず、読み手に語りかける丁寧な文体で書く"""
-
-
-def call_gemini(prompt):
-    if not GEMINI_API_KEY:
-        return ""
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.7, "maxOutputTokens": 3000},
-    }
-    try:
-        r = requests.post(url, params={"key": GEMINI_API_KEY}, json=payload, timeout=90)
-        if r.status_code != 200:
-            print(f"[ai] Gemini HTTP {r.status_code}: {r.text[:160]}")
-            return ""
-        data = r.json()
-        texts = [part.get("text", "")
-                 for c in data.get("candidates", [])
-                 for part in c.get("content", {}).get("parts", [])]
-        return "".join(texts).strip()
-    except Exception as e:
-        print(f"[ai] Gemini 呼び出し失敗: {type(e).__name__}")
-        return ""
-
-
-def sanitize_ai_html(fragment):
-    s = str(fragment or "")
-    s = re.sub(r"```(?:html)?\s*|\s*```", "", s, flags=re.I)   
-    s = re.sub(r"<(script|style|a|img|table|div|span|h[12456]|blockquote)[^>]*>.*?</\1>",
-               " ", s, flags=re.S | re.I)
-    s = re.sub(r"</?(?!(?:h3|p|ul|ol|li|strong)\b)[^>]*>", "", s, flags=re.I)
-    for w in AI_NG:
-        s = s.replace(w, "うるおいケア")
-    return clean_desc(s).strip()
-
-
-def get_ai_article(p, all_products, name, caption, rc, avg, price, cache_key, cache, allow_api=True):
-    """キャッシュ優先。未生成かつAPI利用可のときだけ Gemini を呼ぶ。"""
-    if cache.get(cache_key):
-        return cache[cache_key], False
-    if not (allow_api and GEMINI_API_KEY):
-        return "", False
-    stats = category_stats(p, all_products)
-    prompt = build_ai_prompt(p, name, caption, rc, avg, price, stats, p.get("shop", ""))
-    text = call_gemini(prompt)
-    if not text:
-        return "", False
-    fragment = sanitize_ai_html(text)
-    if len(fragment) < 300 or len(fragment) > 5000:
-        print(f"[ai] 生成結果が想定外 ({len(fragment)}文字) -> フォールバック")
-        return "", False
-    cache[cache_key] = fragment
-    return fragment, True
-
-
 def daily_article(p, all_products, cat_index, idx=1, day=None, ai_html=None):
     """1商品につき、選定理由・比較・口コミ傾向・注意点をまとめた記事を返す。"""
     day = day or TODAY
@@ -745,10 +610,10 @@ def daily_article(p, all_products, cat_index, idx=1, day=None, ai_html=None):
 <div class="cta">{btns(p)}<p class="note">最新の価格・在庫・ポイントはリンク先でご確認ください。PR: 当サイトはアフィリエイト広告を利用しています。</p></div>
 </div></div>
 {editorial}
-<h2 class="sec">同カテゴリの商品と比べる</h2>
+{"" if ai_html else f"""<h2 class="sec">同カテゴリの商品と比べる</h2>
 {compare}
 <p><a href="cat-{cat_index.get(kw, 0)}.html">→ {esc(kw)}のランキングをすべて見る</a></p>
-<h2 class="sec">よくある質問</h2><div class="faq">{faq}</div>
+<h2 class="sec">よくある質問</h2><div class="faq">{faq}</div>"""}
 <p class="note">化粧品の効果には個人差があります。断定的な効果はうたっていません。肌に合わない場合は使用を中止してください。</p>
 <p><a href="daily.html">← 今日のピックアップ一覧へ</a> ｜ <a href="index.html">トップへ</a></p>
 </div>"""
@@ -828,16 +693,14 @@ def main():
     daily_picks = pick_daily(products, history, drng)
     daily_dir = OUT / "daily"
     daily_dir.mkdir(exist_ok=True)
-    article_cache = load_article_cache()
     ai_generated = 0
     daily_cards = ""
     for idx, p in enumerate(daily_picks, 1):
         rel = f"daily/{TODAY.isoformat()}-{idx}.html"
         # キャッシュが無い今日の2商品だけ Gemini を呼ぶ (失敗時は product_story にフォールバック)
-        ai_html, used_ai = get_ai_article(
-            p, dict(by_kw), display_name(p, 60), clean_caption_for_ai(p.get("caption", "")),
-            int(_num(p.get("review_count")) or 0), float(_num(p.get("review_avg")) or 0),
-            int(_num(p.get("price")) or 0), f"{TODAY.isoformat()}-{idx}", article_cache)
+        ai_html, used_ai = get_editorial_html(
+            p, dict(by_kw), CFG, GEMINI_API_KEY, GEMINI_MODEL, TODAY,
+            allow_api=idx <= int((CFG.get("editorial", {}) or {}).get("daily_limit", 2)))
         ai_generated += 1 if used_ai else 0
         body, head = daily_article(p, dict(by_kw), cat_index, idx, ai_html=ai_html)
         name = display_name(p, 56)
@@ -854,11 +717,7 @@ def main():
 <p class="note">{esc(p.get('keyword',''))} ｜ {esc(p.get('shop',''))}</p>
 <p><a href="{rel}">→ この商品の記事を読む</a></p></div>"""
 
-    import time
-
-    # 過去のピックアップ記事も同じテンプレートで作り直す (未生成分は1回あたり最大6件までAI生成)
-    backfill_limit = 6
-    backfill_count = 0
+    # 過去記事は商品単位キャッシュがある場合だけ新テンプレートで作り直す
     for d, ids in sorted(history.items(), reverse=True):
         if d == TODAY.isoformat():
             continue
@@ -870,16 +729,7 @@ def main():
             q = next((x for x in products if x["id"] == pid), None)
             if not q:
                 continue
-            cache_key = f"{d}-{n}"
-            allow = backfill_count < backfill_limit
-            past_ai_html, used_ai = get_ai_article(
-                q, dict(by_kw), display_name(q, 60), clean_caption_for_ai(q.get("caption", "")),
-                int(_num(q.get("review_count")) or 0), float(_num(q.get("review_avg")) or 0),
-                int(_num(q.get("price")) or 0), cache_key, article_cache, allow_api=allow)
-            if used_ai:
-                ai_generated += 1
-                backfill_count += 1
-                time.sleep(2)
+            past_ai_html = cached_editorial_html(q, CFG, TODAY)
             body, head = daily_article(q, dict(by_kw), cat_index, n, day, ai_html=past_ai_html)
             nm = display_name(q, 56)
             fp.write_text(page(
@@ -972,7 +822,19 @@ def main():
         cat_all = sorted(by_kw.get(p.get("keyword", ""), []), key=lambda x: -x.get("review_count", 0))
         pos = next((j + 1 for j, r in enumerate(cat_all) if r["id"] == p["id"]), 0)
         related = [r for r in cat_all if r["id"] != p["id"]]
-        (OUT / f"product-{p['id']}.html").write_text(detail(p, src_label, related, pos, len(cat_all)), encoding="utf-8")
+        editorial_html = cached_editorial_html(p, CFG, TODAY)
+        (OUT / f"product-{p['id']}.html").write_text(
+            detail(p, src_label, related, pos, len(cat_all), editorial_html), encoding="utf-8")
+        legacy_id = p.get("legacy_id")
+        if legacy_id and str(legacy_id) != str(p["id"]):
+            target = canonical_url(f"{SITE_URL}/product-{p['id']}.html")
+            (OUT / f"product-{legacy_id}.html").write_text(
+                f'<!doctype html><html lang="ja"><head><meta charset="utf-8">'
+                f'<link rel="canonical" href="{esc(target)}">'
+                f'<meta http-equiv="refresh" content="0;url={esc(target)}">'
+                f'<title>商品ページを移転しました</title></head>'
+                f'<body><p><a href="{esc(target)}">新しい商品ページへ移動する</a></p></body></html>',
+                encoding="utf-8")
 
     # 審査・信頼性用固定ページ
     # ===== 審査・信頼性用の固定ページ =====
