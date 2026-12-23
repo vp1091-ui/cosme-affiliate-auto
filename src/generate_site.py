@@ -766,11 +766,11 @@ def main():
 <ul class="column-list">{column_links}</ul>
 <p><a href="articles.html">→ すべての特集コラムを見る</a></p>
 </section>
-<h2 class="sec">悩み別に探す</h2><div class="chips">{chips}</div>
 <h2 class="sec">📌 ピックアップ記事（今日2件＋過去2件）</h2>
 <p class="note">毎日2商品を、これまでのピックアップと極力被らないように選んで記事にしています。下2件は最近の記事です。ランキングは <a href="ranking.html">こちら</a> からご覧ください。</p>
 <div class="daily-grid">{daily_cards}</div>
 <p><a href="daily.html">→ 過去のピックアップ記事をすべて見る</a></p>
+<h2 class="sec">悩み別に探す</h2><div class="chips">{chips}</div>
 <p><a href="ranking.html">👑 総合ランキングはこちら →</a></p>
 <p><a href="about.html">ℹ️ サイトについて・運営者情報はこちら →</a></p>
 <p><a href="contact.html">✉️ お問い合わせはこちら →</a></p></div>"""
@@ -822,11 +822,22 @@ def main():
                  cat_body, cat_head, f"{SITE_URL}/cat-{i}.html"), encoding="utf-8")
         cat_files.append(f"cat-{i}.html")
 
+    editorial_ids = set()
+    product_page_limit = int((CFG.get("editorial", {}) or {}).get("product_page_limit", 0))
+    generated = 0
+    # レビュー件数の多い商品から編集記事を付けていく
+    editorial_targets = {p["id"] for p in sorted(products, key=lambda x: -x.get("review_count", 0))}
     for p in products:
         cat_all = sorted(by_kw.get(p.get("keyword", ""), []), key=lambda x: -x.get("review_count", 0))
         pos = next((j + 1 for j, r in enumerate(cat_all) if r["id"] == p["id"]), 0)
         related = [r for r in cat_all if r["id"] != p["id"]]
         editorial_html = cached_editorial_html(p, CFG, TODAY)
+        if not editorial_html and generated < product_page_limit and p["id"] in editorial_targets:
+            generated += 1  # 失敗時も枠を消費し、API呼び出しが際限なく増えないようにする
+            editorial_html, used_api = get_editorial_html(
+                p, dict(by_kw), CFG, GEMINI_API_KEY, GEMINI_MODEL, TODAY, allow_api=True)
+        if editorial_html:
+            editorial_ids.add(p["id"])
         (OUT / f"product-{p['id']}.html").write_text(
             detail(p, src_label, related, pos, len(cat_all), editorial_html), encoding="utf-8")
         legacy_id = p.get("legacy_id")
@@ -918,6 +929,11 @@ def main():
 <li>商品名は販促文言を自動除去し、ブランド名・商品名を優先して表示</li></ul>
 <h2 class="sec">編集方針</h2>
 <p>ランキングは公開されているレビュー件数・評価にもとづく自動集計です。広告主からの対価で順位を操作することはありません。化粧品の効果には個人差があるため、断定的な表現は使用していません。</p>
+<ul><li>価格・レビュー件数・評価は取得時点の公開情報で、記事内には確認日を明記します</li>
+<li>比較記事では、同カテゴリの具体的な商品と価格・容量・評価を比べて判断材料を示します</li>
+<li>成分は販売店・公式の掲載で確認できたものだけを書き、確認できない成分の効果は断定しません</li>
+<li>実際に使った体験談や口コミの内容を捏造することはありません。レビューの中身はリンク先でご確認ください</li>
+<li>広告リンクにはPR表記を付け、価格・在庫の最新情報はリンク先を正とします</li></ul>
 <h2 class="sec">運営者情報・お問い合わせ</h2>
 <p>サイト名: {esc(SITE_NAME)} / 運営: {esc(op.get('operator', ''))}</p>
 <p>連絡先: <a href="contact.html">お問い合わせページ（サイト内フォーム）→</a></p>
@@ -1006,7 +1022,7 @@ def main():
 
     urls = (["index.html", "ranking.html", "daily.html", "articles.html", "contact.html", "privacy.html", "about.html"]
             + cat_files + editorial_files + [f"daily/{fp.name}" for fp in daily_files]
-            + [f"product-{p['id']}.html" for p in products])
+            + [f"product-{p['id']}.html" for p in products if p["id"] in editorial_ids])
     sm = '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
     for u in urls:
         sm += f"<url><loc>{canonical_url(f'{SITE_URL}/{u}')}</loc><lastmod>{TODAY.isoformat()}</lastmod></url>"

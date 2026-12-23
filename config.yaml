@@ -107,6 +107,6 @@ editorial:
   prompt_path: "prompts/editorial.md"
   prompt_version: "2026-12-23"
   daily_limit: 2
-  product_page_limit: 0
+  product_page_limit: 6
   temperature: 0.4
   regenerate_price_diff_ratio: 0.10
