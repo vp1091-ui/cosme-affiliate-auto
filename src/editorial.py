@@ -224,6 +224,10 @@ def markdown_to_html(markdown, product_table_html=""):
         if line.startswith("### "):
             flush_paragraph(); flush_list()
             out.append(f"<h3>{_inline(line[4:])}</h3>"); continue
+        # ## を付け忘れた見出し行も見出しとして描画する
+        if len(line) <= 120 and any(line.endswith(h) or line.startswith(h) for h in REQUIRED_HEADINGS):
+            flush_paragraph(); flush_list()
+            out.append(f'<h2 class="sec">{_inline(line)}</h2>'); continue
         bullet = re.match(r"^[*\-]\s+(.+)", line)
         ordered = re.match(r"^\d+[.)]\s+(.+)", line)
         if bullet or ordered:
