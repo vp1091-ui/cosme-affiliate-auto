@@ -1,6 +1,8 @@
 """楽天+Amazonを名寄せして products.json を作る。価格比較・重複排除。"""
 import json, re, pathlib
 
+from product_id import assign_stable_ids, stable_product_id
+
 BASE = pathlib.Path(__file__).resolve().parents[1]
 DATA = BASE / "data"
 
@@ -99,8 +101,22 @@ def main():
                 base.append(dup)
                 used_norms.add(norm(c.get("name", "")))
     products = sorted(base, key=lambda x: (x["rank"], -x.get("review_count", 0)))[:220]
-    for i, p in enumerate(products, 1):
-        p["id"] = i
+    # 旧product-N URLは移行時点の対応だけ残し、新規URLは固定IDにする。
+    legacy = {}
+    old_file = DATA / "products.json"
+    if old_file.exists():
+        try:
+            for old in json.loads(old_file.read_text(encoding="utf-8")):
+                if isinstance(old.get("id"), int):
+                    legacy[stable_product_id(old)] = old["id"]
+                elif old.get("legacy_id"):
+                    legacy[old["id"]] = old["legacy_id"]
+        except Exception:
+            legacy = {}
+    products = assign_stable_ids(products)
+    for p in products:
+        if p["id"] in legacy:
+            p["legacy_id"] = legacy[p["id"]]
     (DATA / "products.json").write_text(json.dumps(products, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"[merge] products.json: {len(products)}件")
 
