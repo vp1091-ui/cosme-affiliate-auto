@@ -12,7 +12,7 @@ import requests
 from content import clean_product_name
 
 BASE = pathlib.Path(__file__).resolve().parents[1]
-ARTICLES_DIR = BASE / "data" / "articles"
+ARTICLE_CACHE = BASE / "data" / "daily_articles.json"
 NG_WORDS = ["治る", "治り", "治す", "消える", "消え", "確実に効く", "効果絶大", "痩せる", "痩せ", "若返る", "誰でも合う"]
 REQUIRED_HEADINGS = ["の概要と主な特徴", "成分・仕様から確認できること", "と比べてどう違う？",
                      "口コミ数値から読めること・読めないこと", "買いか？様子見か？",
@@ -246,19 +246,22 @@ def product_table(product, today):
     return f'<table class="top3"><tbody>{body}</tbody></table>'
 
 
-def _cache_paths(product_id):
-    safe = re.sub(r"[^a-zA-Z0-9_-]", "-", str(product_id))
-    return ARTICLES_DIR / f"{safe}.md", ARTICLES_DIR / f"{safe}.json"
+def _load_cache_store():
+    if not ARTICLE_CACHE.exists():
+        return {}
+    try:
+        data = json.loads(ARTICLE_CACHE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
 
 
 def load_cached(product, config, today):
-    md_path, meta_path = _cache_paths(product.get("id"))
-    if not md_path.exists() or not meta_path.exists():
-        return "", {}
-    try:
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    except Exception:
-        return "", {}
+    entry = _load_cache_store().get(str(product.get("id"))) or {}
+    markdown = entry.get("markdown", "") if isinstance(entry, dict) else ""
+    meta = entry.get("meta", {}) if isinstance(entry, dict) else {}
+    if not markdown:
+        return "", meta
     editorial = config.get("editorial", {}) or {}
     if meta.get("prompt_version") != editorial.get("prompt_version", "2026-12-23"):
         return "", meta
@@ -267,14 +270,11 @@ def load_cached(product, config, today):
     ratio = float(editorial.get("regenerate_price_diff_ratio", 0.10))
     if old_price and new_price and abs(new_price - old_price) / old_price > ratio:
         return "", meta
-    return md_path.read_text(encoding="utf-8"), meta
+    return markdown, meta
 
 
 def save_cached(product, config, today, markdown, article_input):
-    ARTICLES_DIR.mkdir(parents=True, exist_ok=True)
-    md_path, meta_path = _cache_paths(product.get("id"))
     editorial = config.get("editorial", {}) or {}
-    md_path.write_text(markdown.strip() + "\n", encoding="utf-8")
     meta = {
         "product_id": product.get("id"),
         "prompt_version": editorial.get("prompt_version", "2026-12-23"),
@@ -287,7 +287,12 @@ def save_cached(product, config, today, markdown, article_input):
             json.dumps(article_input, ensure_ascii=False, sort_keys=True).encode("utf-8")
         ).hexdigest(),
     }
-    meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    store = _load_cache_store()
+    # 旧形式（日付キーでHTML断片）が残っていても、商品IDキーへ移行する。
+    store = {k: v for k, v in store.items() if isinstance(v, dict) and "markdown" in v}
+    store[str(product.get("id"))] = {"markdown": markdown.strip(), "meta": meta}
+    ARTICLE_CACHE.parent.mkdir(parents=True, exist_ok=True)
+    ARTICLE_CACHE.write_text(json.dumps(store, ensure_ascii=False, indent=2), encoding="utf-8")
     return meta
 
 
