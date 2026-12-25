@@ -62,6 +62,15 @@ class EditorialTest(unittest.TestCase):
         self.assertTrue(any("入力にない数値" in p for p in problems))
         self.assertTrue(any("NG表現" in p for p in problems))
 
+    def test_short_name_and_meta_word_rejection(self):
+        self.assertIn("short_name", self.article_input["comparison"])
+        self.assertLessEqual(len(self.article_input["comparison"]["short_name"]), 30)
+        markdown = ("## 商品の概要と主な特徴\n" + "説明です。" * 300
+                    + "提供された入力データには口コミ本文が含まれていないため、"
+                    + "使用感の詳細は省略します。")
+        problems = validate_article(markdown, self.article_input)
+        self.assertTrue(any("制作メタ表現" in p for p in problems))
+
     def test_markdown_table_placeholder(self):
         html = markdown_to_html("## 見出し\n\n本文です。\n\n<!-- product-table -->", "<table></table>")
         self.assertIn('<h2 class="sec">見出し</h2>', html)

@@ -15,6 +15,9 @@ from content import clean_product_name
 BASE = pathlib.Path(__file__).resolve().parents[1]
 ARTICLE_CACHE = BASE / "data" / "daily_articles.json"
 NG_WORDS = ["治る", "治り", "治す", "消える", "消え", "確実に効く", "効果絶大", "痩せる", "痩せ", "若返る", "誰でも合う"]
+# 制作側の事情を表す言葉。読者向け本文に出たら不合格にして再生成させる。
+META_WORDS = ["入力データ", "入力情報", "提供された入力", "入力されていない",
+              "入力内", "入力には", "入力からは", "省略します"]
 REQUIRED_HEADINGS = ["の概要と主な特徴", "成分・仕様から確認できること", "と比べてどう違う？",
                      "口コミ数値から読めること・読めないこと", "買いか？様子見か？",
                      "まとめ：購入前のチェックポイント"]
@@ -67,6 +70,8 @@ def product_input(product, today):
     return {
         "id": product.get("id"),
         "name": display_name(product, 90),
+        # 見出し・本文用。楽天の販売用タイトル全文を見出しに入れないための短縮表示名。
+        "short_name": display_name(product, 30).rstrip("…"),
         "category": product.get("keyword") or "コスメ",
         "price": int(_num(product.get("price"))),
         "price_checked_at": today.isoformat(),
@@ -130,7 +135,9 @@ def build_prompt(config, article_input):
         + "\n\n## 今回の入力\n\n```json\n"
         + json.dumps(article_input, ensure_ascii=False, indent=2)
         + "\n```\n\nMarkdown本文だけを出力してください。コードフェンスで囲まないでください。"
-        + "\n比較商品がある場合は、入力の comparison.name を表記そのままで本文中に最低1回書いてください。"
+        + "\n見出しと本文の商品名は product.short_name / comparison.short_name を使ってください。"
+        + "name の販売用タイトル全文をそのまま書かないでください。"
+        + "\n比較商品がある場合は、入力の comparison.short_name を本文中に最低1回書いてください。"
         + "\n数値は入力にあるものだけを使い、入力にない数値を書かないでください。"
     )
 
@@ -165,6 +172,9 @@ def validate_article(markdown, article_input):
     for word in NG_WORDS:
         if word in text:
             problems.append(f"NG表現: {word}")
+    for word in META_WORDS:
+        if word in text:
+            problems.append(f"制作メタ表現: {word}（読者向けに言い換えること）")
     if re.search(r"(私|僕|筆者|編集部員).{0,12}(使って|塗って|試して|実感)", text):
         problems.append("一人称の使用体験")
     sentences = [s.strip() for s in re.split(r"[。！？\n]", text) if len(s.strip()) >= 18]
@@ -172,9 +182,11 @@ def validate_article(markdown, article_input):
     if duplicates:
         problems.append("同じ文の重複")
     comparison = article_input.get("comparison")
-    if comparison and comparison.get("name") not in text:
+    if comparison and comparison.get("short_name") not in text \
+            and comparison.get("name") not in text:
         # 長い商品名は略して書かれることが多い。特徴的な中核語があれば合格とする。
-        core = re.split(r"[\s【】\[\]（）()｜|/・…]+", str(comparison.get("name") or ""))
+        core = re.split(r"[\s【】\[\]（）()｜|/・…]+",
+                        str(comparison.get("short_name") or comparison.get("name") or ""))
         core = [c for c in core if len(c) >= 4]
         if not any(c in text for c in core):
             problems.append("比較商品名が本文にない")
@@ -272,6 +284,9 @@ def load_cached(product, config, today):
     markdown = entry.get("markdown", "") if isinstance(entry, dict) else ""
     meta = entry.get("meta", {}) if isinstance(entry, dict) else {}
     if not markdown:
+        return "", meta
+    if any(word in markdown for word in META_WORDS):
+        # 制作メタ表現を含む旧キャッシュは使わず、再生成（不可なら定型）へ回す。
         return "", meta
     editorial = config.get("editorial", {}) or {}
     if meta.get("prompt_version") != editorial.get("prompt_version", "2026-12-23"):
