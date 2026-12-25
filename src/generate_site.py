@@ -146,9 +146,9 @@ def btns(p):
     b = ""
     lk = p.get("links", {})
     if lk.get("rakuten"):
-        b += f'<a class="btn r" href="{esc(lk["rakuten"])}" rel="nofollow sponsored noopener" target="_blank">楽天で最安値をチェック</a>'
+        b += f'<a class="btn r" href="{esc(lk["rakuten"])}" rel="nofollow sponsored noopener" target="_blank">楽天で価格をチェック</a>'
     elif p.get("url") and p.get("source") == "rakuten":
-        b += f'<a class="btn r" href="{esc(p["url"])}" rel="nofollow sponsored noopener" target="_blank">楽天で最安値をチェック</a>'
+        b += f'<a class="btn r" href="{esc(p["url"])}" rel="nofollow sponsored noopener" target="_blank">楽天で価格をチェック</a>'
     if lk.get("amazon") and _is_real_amazon(lk.get("amazon")):
         b += f'<a class="btn a" href="{esc(lk["amazon"])}" rel="nofollow sponsored noopener" target="_blank">Amazonでチェック</a>'
     return b
@@ -469,7 +469,7 @@ def detail(p, src_label, related, rank_in_cat=0, cat_total=0, editorial_html="")
 {editorial_html if editorial_html else fallback_html}
 <h2 class="sec">同じ悩みの人気商品</h2><div class="cards">{rel}</div></div>"""
     head = '<script type="application/ld+json">' + json.dumps(ld, ensure_ascii=False) + "</script>"
-    return page(f"{display_name(p, 44)}の口コミ・最安値 | {SITE_NAME}",
+    return page(f"{display_name(p, 44)}の口コミ・価格 | {SITE_NAME}",
                 f"{display_name(p, 80)}のレビュー・価格まとめ。{src_label}横断で比較。",
                 body, head, f"{SITE_URL}/product-{p['id']}.html", og_image=p.get("image", ""))
 
@@ -589,8 +589,7 @@ def daily_article(p, all_products, cat_index, idx=1, day=None, ai_html=None):
     faq = "".join(f"<details><summary>{esc(q)}</summary><p>{esc(a)}</p></details>" for q, a in g["faq"][:3])
     if ai_html:
         editorial = f"""<h2 class="sec">編集部のレビュー </h2>
-{ai_html}
-<p class="note">公開情報をもとにAIが作成し、薬機法の表現を確認しています。</p>"""
+{ai_html}"""
     else:
         editorial = f"""<h2 class="sec">この商品を選んだ理由</h2>
 <ul>
