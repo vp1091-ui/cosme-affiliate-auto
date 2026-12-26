@@ -16,8 +16,9 @@ BASE = pathlib.Path(__file__).resolve().parents[1]
 ARTICLE_CACHE = BASE / "data" / "daily_articles.json"
 NG_WORDS = ["治る", "治り", "治す", "消える", "消え", "確実に効く", "効果絶大", "痩せる", "痩せ", "若返る", "誰でも合う"]
 # 制作側の事情を表す言葉。読者向け本文に出たら不合格にして再生成させる。
-META_WORDS = ["入力データ", "入力情報", "提供された入力", "入力されていない",
-              "入力内", "入力には", "入力からは", "省略します"]
+META_WORDS = ["入力データ", "入力情報", "提供された入力", "提供された情報",
+              "提供されたデータ", "入力されていない", "入力内", "入力には",
+              "入力からは", "レビュー本文が含まれていない", "省略します"]
 REQUIRED_HEADINGS = ["の概要と主な特徴", "成分・仕様から確認できること", "と比べてどう違う？",
                      "口コミ数値から読めること・読めないこと", "買いか？様子見か？",
                      "まとめ：購入前のチェックポイント"]
@@ -138,6 +139,10 @@ def build_prompt(config, article_input):
         + "\n見出しと本文の商品名は product.short_name / comparison.short_name を使ってください。"
         + "name の販売用タイトル全文をそのまま書かないでください。"
         + "\n比較商品がある場合は、入力の comparison.short_name を本文中に最低1回書いてください。"
+        + "\nproduct.unit_price と comparison.unit_price が両方あり容量単位も同じ場合は、"
+        + "比較セクションで容量あたり価格を両商品とも数値で示してください"
+        + "（例:「1mlあたり約50.7円と79.2円」）。unit_price が null の商品については"
+        + "単価の数値を作らず、価格と容量の比較にとどめてください。"
         + "\n数値は入力にあるものだけを使い、入力にない数値を書かないでください。"
     )
 
@@ -190,6 +195,18 @@ def validate_article(markdown, article_input):
         core = [c for c in core if len(c) >= 4]
         if not any(c in text for c in core):
             problems.append("比較商品名が本文にない")
+    product = article_input.get("product") or {}
+    if comparison and product.get("unit_price") and comparison.get("unit_price") \
+            and product.get("capacity_unit") \
+            and product.get("capacity_unit") == comparison.get("capacity_unit"):
+        # 容量あたり単価は「やや低い」等の定性表現で済ませず、両商品とも数値で示す。
+        def _unit_variants(value):
+            return {"{:g}".format(value), "{:g}".format(round(value, 1)),
+                    "{:,}".format(round(value)), str(round(value))}
+        if not any(v in text for v in _unit_variants(product["unit_price"])) \
+                or not any(v in text for v in _unit_variants(comparison["unit_price"])):
+            problems.append("容量あたり単価の数値提示がない"
+                            "（両商品のunit_priceを数値で示すこと）")
     allowed = _numbers_in(article_input) | {1.0, 2.0, 3.0}
     # 丸めた容量あたり価格とカテゴリ平均を許容する。
     allowed |= {round(value, 1) for value in list(allowed)}

@@ -459,7 +459,7 @@ def detail(p, src_label, related, rank_in_cat=0, cat_total=0, editorial_html="")
     body = f"""<div class="hero"><div class="wrap"><h1>{esc(display_name(p, 46))}</h1>
 <p><span class="stars">{stars(p.get('review_avg'))}</span> {esc(p.get('review_avg',0))} ({esc(p.get('review_count',0))}件のレビュー) / {esc(price)}</p></div></div>
 <div class="wrap"><p><a href="index.html">← トップへ</a> ｜ {esc(p.get('keyword',''))}</p>
-<div class="detail"><div>{'<img src="'+esc(p['image'])+'" alt="'+esc(p['name'])+'">' if p.get('image') else ''}</div>
+<div class="detail"><div>{'<img src="'+esc(p['image'])+'" alt="'+esc(display_name(p, 60))+'">' if p.get('image') else ''}</div>
 <div><p>販売店: {esc(p.get('shop',''))} (取扱: {esc(src_label)})</p>
 <div class="cta">{btns(p)}<p class="note">ボタン先の最新価格・在庫・レビューをご確認ください</p></div></div></div>
 <h2 class="sec">この商品について</h2>
