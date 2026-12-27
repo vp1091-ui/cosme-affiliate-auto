@@ -7,7 +7,8 @@ import unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 
 import generate_posts
-from generate_posts import build_main_post, build_reply_text, fact_lines
+from generate_posts import (POST_STYLES, audience_pairs, build_main_post,
+                            build_reply_text, fact_lines)
 
 PRODUCT = {
     "id": "rakuten-attenir-10000252",
@@ -61,7 +62,9 @@ class RestartConfigTest(unittest.TestCase):
 
 
 class MainPostTest(unittest.TestCase):
-    def test_main_post_has_product_specific_number(self):
+    def test_main_post_is_audience_fit_style(self):
+        fits = {fit for _p, fit, _u in audience_pairs(PRODUCT, peers_for(PRODUCT))}
+        unfits = {unfit for _p, _f, unfit in audience_pairs(PRODUCT, peers_for(PRODUCT))}
         for seed in range(20):
             text = build_main_post(PRODUCT, random.Random(seed),
                                    peers=peers_for(PRODUCT))
@@ -70,11 +73,46 @@ class MainPostTest(unittest.TestCase):
             # ハッシュタグは #PR を除いて0〜1個
             tags = [t for t in re.findall(r"#\S+", text) if t != "#PR"]
             self.assertLessEqual(len(tags), 1, text)
-            # 商品名の行を除いた本文に、実データ由来の数字が入っている
-            body = text.split("\n")[0]
-            self.assertRegex(body, r"\d", text)
+            # 向いてる人・向いてない人の両方が入っている
+            self.assertTrue(any(fit in text for fit in fits), text)
+            self.assertTrue(any(unfit in text for unfit in unfits), text)
+            # 実データ由来の数字が入っている
+            self.assertRegex(text, r"\d", text)
             for phrase in PERSONAL_USE_PHRASES:
                 self.assertNotIn(phrase, text)
+
+    def test_post_styles_rotate_and_differ(self):
+        # 文型をずらすと骨格が変わる (同型の繰り返しにしない)
+        skeletons = set()
+        for style in range(len(POST_STYLES)):
+            text = build_main_post(PRODUCT, random.Random(0),
+                                   peers=peers_for(PRODUCT), style=style)
+            skeleton = re.sub(r"[^\s、。？\n]", "x", text)
+            skeletons.add(skeleton)
+            self.assertLessEqual(len(text), 140)
+        self.assertEqual(len(skeletons), len(POST_STYLES))
+
+    def test_audience_pairs_come_from_real_traits(self):
+        # オイルタイプ + レビュー5万件超の商品では、その特性由来の候補が出る
+        joined = " ".join(fit + unfit for _p, fit, unfit
+                          in audience_pairs(PRODUCT, peers_for(PRODUCT)))
+        self.assertIn("メイクをしっかり落としたい人", joined)
+        self.assertIn("口コミの母数で判断したい人", joined)
+        # 商品名・説明文にない属性 (無香料・W洗顔不要) は主張しない
+        self.assertNotIn("香りが苦手な人", joined)
+        self.assertNotIn("夜の手順を減らしたい人", joined)
+
+    def test_main_post_uses_short_name(self):
+        long_named = dict(
+            PRODUCT,
+            name="【ポイント10倍】アテニア スキンクリア クレンズ オイル 175ml "
+                 "クレンジングオイル メイク落とし 毛穴 くすみ 角質 角栓 詰め替え "
+                 "エイジングケア 洗顔 乾燥肌 敏感肌 送料無料")
+        text = build_main_post(long_named, random.Random(3),
+                               peers=peers_for(long_named))
+        self.assertLessEqual(len(text), 140)
+        self.assertNotIn("ポイント10倍", text)
+        self.assertNotIn("送料無料", text)
 
     def test_fact_lines_use_only_real_data(self):
         lines = fact_lines(PRODUCT, peers_for(PRODUCT))
@@ -91,7 +129,9 @@ class MainPostTest(unittest.TestCase):
         for _kind, line in fact_lines(bare):
             self.assertNotRegex(line, r"\d", line)
         text = build_main_post(bare, random.Random(1))
-        self.assertNotRegex(text.split("\n")[0], r"\d", text)
+        # 数字の材料がない商品では、本文に数字を作らない
+        self.assertNotRegex(text, r"\d", text)
+        self.assertIn("人", text)
 
     def test_unit_price_needs_capacity_in_name(self):
         # caption にだけ容量があるセット商品では単価を出さない (取り違え防止)

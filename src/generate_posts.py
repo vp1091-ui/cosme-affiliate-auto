@@ -1,9 +1,11 @@
 """SEO記事ひな形 + SNS投稿文を自動生成。薬機法NGワードを除去。
 
 アフィリ投稿: 全商品を候補にし、カテゴリをローテーション + 直近投稿の除外で
-「毎日同じ商品ばかり」を解消。本投稿は汎用フックではなく、レビュー件数・
-価格・容量あたり単価など商品固有の数字を入れる (データがない数字は作らない)。
-実際に使っている前提の言い回し (個人使用を装う表現) は使わない。
+「毎日同じ商品ばかり」を解消。本投稿は「向いてる人・向いてない人」型で、
+カテゴリ・タイプ・価格帯・レビュー件数など実データから具体的に書く
+(データにない特性・効果・数字は作らない)。文型は複数用意してローテーションし、
+同型の繰り返しにしない。実際に使っている前提の言い回し (個人使用を装う表現)
+は使わない。
 日常つぶやき: アフィリリンク/PR表記なしの普通の投稿を1日2件追加。
 """
 import json, re, os, random, pathlib, datetime, statistics, unicodedata
@@ -331,19 +333,199 @@ def fact_lines(p, peers=None):
     return lines
 
 
-def build_main_post(p, rng, peers=None):
-    """本投稿: 商品固有の数字の一文 + 商品名 + ハッシュタグ0〜1個 + #PR。
+# ===== 「向いてる人・向いてない人」型の本投稿 =====
+# 向いてる/向いてないは、商品名・説明文に明記されたタイプや属性、
+# 価格帯・レビュー件数などの実データからだけ導く。データにない特性や
+# 効能は書かない。タイプ一般の性質 (オイルはぬるつきが残りやすい等) は
+# カテゴリの選び方として述べる範囲にとどめる。
 
-    URLなし・140字以内。汎用フックや個人使用を前提とする言い回しは使わない。
+def _has(text, *words):
+    return any(w in text for w in words)
+
+
+def audience_pairs(p, peers=None):
+    """(優先度, 向いてる人, 向いてない人) の候補リスト。
+
+    優先度が高いほど商品固有 (タイプ・属性 > 価格帯・件数 > 汎用)。
+    同じ特性でも言い回しを複数用意し、同型の繰り返しを避ける。
     """
-    name = clean(clean_product_name(p.get("name", ""), 200))
-    facts = fact_lines(p, peers)
-    rng.shuffle(facts)
-    # 数字の一文は1つ、種類が違うものがあれば2つまで (毎回同じ型にしない)
-    hook = clean(facts[0][1])
-    second = next((text for kind, text in facts[1:] if kind != facts[0][0]), None)
-    if second and rng.random() < 0.5:
-        hook = clean(facts[0][1] + second)
+    cat = category_of(p)
+    name = str(p.get("name", ""))
+    caption = str(p.get("caption", ""))
+    rc = int(_num(p.get("review_count")))
+    avg = float(_num(p.get("review_avg")))
+    price = int(_num(p.get("price")))
+    pairs = []
+
+    def add(priority, variants):
+        for fit, unfit in variants:
+            pairs.append((priority, fit, unfit))
+
+    # --- 明記された属性 (商品名中心。説明文は明示フレーズのみ) ---
+    if _has(name + caption, "W洗顔不要", "w洗顔不要", "ダブル洗顔不要", "洗顔不要"):
+        add(90, [("夜の手順を減らしたい人", "洗顔まできっちりやりたい人"),
+                 ("クレンジング後の洗顔が面倒な人", "すすぎ残しが気になる人")])
+    if _has(name, "無香料"):
+        add(85, [("香りが苦手な人", "香りで気分を切り替えたい人"),
+                 ("仕事中や食事前に使いたい人", "いい香りのアイテムが好きな人")])
+    if _has(name, "アルコールフリー", "エタノールフリー", "無添加"):
+        add(80, [("肌がゆらぎやすい時期の人", "清涼感のある使い心地が好きな人")])
+    if _has(name, "敏感肌"):
+        add(80, [("肌がゆらぎやすい人", "刺激感のあるアイテムでも平気な人")])
+    if _has(name + caption, "石けんで落とせる", "石鹸で落とせる", "せっけんで落とせる",
+            "石けんオフ", "石鹸オフ"):
+        add(85, [("夜のクレンジングを省きたい人", "汗や水に強いタイプを探してる人")])
+    if _has(name + caption, "ウォータープルーフ"):
+        add(85, [("汗をかく場面が多い人", "石けんだけで落としたい人")])
+    if _has(name, "詰め替え", "つめかえ", "レフィル"):
+        add(75, [("リピート前提でコストを抑えたい人", "まず本体から試したい人")])
+    if _has(name + caption, "個包装"):
+        add(75, [("衛生的に使い切りたい人", "ゴミを減らしたい人"),
+                 ("旅行や出張に持っていきたい人", "大容量で長く使いたい人")])
+    if _has(name, "セット") and not _has(name, "セット割"):
+        add(60, [("一式そろえて始めたい人", "単品だけ欲しい人")])
+    if _has(name, "大容量"):
+        add(70, [("家に置いて長く使いたい人", "持ち歩き用を探してる人")])
+    if _has(name, "ミニ", "お試し", "トライアル"):
+        add(70, [("まず試してから決めたい人", "たっぷり長く使いたい人")])
+
+    # --- カテゴリ × タイプ (商品名から判定) ---
+    if cat == "クレンジング":
+        if _has(name, "オイル"):
+            add(88, [("メイクをしっかり落としたい人", "洗い上がりのぬるつきが苦手な人"),
+                     ("濃いメイクの日が多い人", "さっぱりした洗い上がりが好きな人")])
+        elif _has(name, "ジェル"):
+            add(88, [("さっぱりした洗い上がりが好きな人", "濃いメイクを一発で落としたい人")])
+        elif _has(name, "バーム"):
+            add(88, [("摩擦を減らして落としたい人", "容器から取る手間が面倒な人")])
+        elif _has(name, "ミルク", "クリーム"):
+            add(88, [("乾燥が気になる人", "しっかりメイクの日が多い人")])
+    elif cat == "化粧水":
+        if _has(name, "ミスト", "スプレー"):
+            add(88, [("手早くうるおいを足したい人", "手でじっくりなじませたい人")])
+        elif _has(name, "しっとり", "とろみ", "濃密", "リッチ"):
+            add(85, [("乾燥が気になる人", "さっぱりした使い心地が好きな人")])
+        elif _has(name, "さっぱり"):
+            add(85, [("ベタつきが苦手な人", "冬の乾燥が強い人")])
+    elif cat == "美容液":
+        if _has(name, "ビタミンC", "ビタミンｃ"):
+            add(85, [("ビタミンC系の美容液を探してる人", "刺激が心配で様子見したい人")])
+        if _has(name, "セラミド"):
+            add(85, [("乾燥とバリアケアを重視する人", "軽い使用感を最優先する人")])
+    elif cat == "日焼け止め":
+        spf = re.search(r"SPF\s*(\d+)", name) or re.search(r"SPF\s*(\d+)", caption)
+        if spf and int(spf.group(1)) >= 50:
+            add(88, [("屋外にいる時間が長い人", "日常使いで軽さ最優先の人")])
+        elif spf and int(spf.group(1)) <= 35:
+            add(88, [("通勤や買い物中心の人", "海やレジャーで使う人")])
+        if _has(name, "ティント", "色付き", "トーンアップ"):
+            add(82, [("下地も兼ねて時短したい人", "色のつかないタイプがいい人")])
+    elif cat == "リップ":
+        if _has(name, "リップライナー", "リップペンシル"):
+            add(88, [("輪郭をきれいに描きたい人", "さっと塗るだけで済ませたい人")])
+        elif _has(name, "ティント", "落ちない"):
+            add(88, [("色持ちを重視する人", "唇が荒れやすい人"),
+                     ("塗り直しの回数を減らしたい人", "こまめに塗り直すのが苦じゃない人")])
+        elif _has(name, "グロス"):
+            add(85, [("ツヤ感を足したい人", "マットな仕上がりが好きな人")])
+        elif _has(name, "クリーム", "バーム", "保湿"):
+            add(85, [("乾燥で皮むけしやすい人", "しっかり発色させたい人")])
+        if _has(name, "UV", "SPF"):
+            add(80, [("日中に使うリップを探してる人", "夜のケア用を探してる人")])
+    elif cat == "ファンデーション":
+        if _has(name, "クッション"):
+            add(88, [("手早く仕上げたい人", "パフの管理が面倒な人"),
+                     ("持ち歩いて直したい人", "衛生面を最優先する人")])
+        elif _has(name, "パウダー"):
+            add(85, [("さらっと仕上げたい人", "乾燥が気になる人")])
+        elif _has(name, "リキッド"):
+            add(85, [("仕上がりを細かく調整したい人", "朝に時間をかけたくない人")])
+        elif _has(name, "BBクリーム", "CCクリーム"):
+            add(85, [("下地とファンデを一本化したい人", "カバー力を最優先する人")])
+        if _has(name, "カバー"):
+            add(78, [("色ムラを隠したい人", "素肌っぽい仕上がりが好きな人")])
+    elif cat == "ハンドクリーム":
+        if _has(name, "べたつかない", "ベタつかない", "さらっと"):
+            add(85, [("塗った直後に作業したい人", "こってりした保湿感が好きな人")])
+        if _has(name, "ミニ", "40g", "30g"):
+            add(78, [("ポーチに入れて持ち歩きたい人", "家でたっぷり使いたい人")])
+
+    # --- 価格帯・レビュー件数 (実データ) ---
+    if peers and price > 0:
+        same_prices = [int(_num(q.get("price"))) for q in peers
+                       if q.get("keyword") == p.get("keyword") and int(_num(q.get("price"))) > 0]
+        if len(same_prices) >= 5:
+            med = statistics.median(same_prices)
+            if price <= med * 0.7:
+                add(65, [("予算を抑えて試したい人", "容器や香りまでこだわりたい人")])
+            elif price >= med * 1.5:
+                add(65, [("使用感やブランドにこだわりたい人", "価格重視で選びたい人")])
+    if rc >= 10000:
+        add(68, [("口コミの母数で判断したい人", "新商品をいち早く試したい人")])
+    elif 0 < rc < 100:
+        add(62, [("新しいもの好きな人", "口コミが揃ってから買いたい人")])
+    if avg >= 4.6 and rc >= 100:
+        add(60, [("評価の安定感を重視する人", "低評価の理由まで精査したい人")])
+
+    if not pairs:
+        add(10, [("レビューと価格を比べて選びたい人", "店頭で試してから買いたい人")])
+    return pairs
+
+
+def _short_fact(p, rng):
+    """投稿末尾に添える実データの数字 (1つだけ)。なければ空文字。"""
+    rc = int(_num(p.get("review_count")))
+    avg = float(_num(p.get("review_avg")))
+    price = int(_num(p.get("price")))
+    up_value, unit = _name_unit_price(p)
+    options = []
+    if rc > 0 and avg > 0:
+        options.append(f"レビュー{rc:,}件・平均★{avg:.1f}")
+    if price > 0:
+        options.append(f"{price:,}円")
+    if up_value:
+        options.append(f"1{unit}あたり約{_fmt_unit_price(up_value)}円")
+    if rc > 0 and price > 0:
+        options.append(f"レビュー{rc:,}件・{price:,}円")
+    return rng.choice(options) if options else ""
+
+
+# 文型ローテーション。{fit}/{unfit} は「〜人」、{name} は短縮表示名、
+# {fact} は実データの数字、{cat} はカテゴリ。
+POST_STYLES = [
+    "{fit}向けの{cat}。\n逆に、{unfit}には合わないかも。\n{fact}、{name}。",
+    "向いてるのは{fit}。\n向いてないのは{unfit}。\n{name}（{fact}）",
+    "{fit}なら候補に入る{cat}。\nただし{unfit}は別のタイプがいいかも。\n{name}、{fact}。",
+    "{cat}、{fit}？\nそれとも{unfit}？\n前者なら{name}。{fact}。",
+    "{unfit}にはすすめにくいけど、{fit}には刺さる{name}。\n{fact}。",
+    "{fit}向けに作られたような{cat}、{name}。\nただし{unfit}は要注意。{fact}。",
+    "{fit}は要チェック。\n{unfit}は見送ってよさそう。\n{name}、{fact}。",
+]
+
+
+def build_main_post(p, rng, peers=None, style=None):
+    """本投稿: 「向いてる人・向いてない人」+ 短縮表示名 + 実データの数字。
+
+    URLなし・140字以内。文型は POST_STYLES をローテーションし、
+    個人使用を前提とする言い回しや捏造した数字・特性は使わない。
+    style を渡すと文型を固定できる (同日投稿で型をずらすため)。
+    """
+    pairs = audience_pairs(p, peers)
+    top = max(priority for priority, _f, _u in pairs)
+    # 最優先の特性を中心に、近い優先度の候補も混ぜて毎回同じにならないようにする
+    pool = [(fit, unfit) for priority, fit, unfit in pairs if priority >= top - 15]
+    fit, unfit = rng.choice(pool)
+    fact = _short_fact(p, rng)
+    # 短縮表示名を使う (長いSEO名をそのまま出さない)。「愛用」等の
+    # 個人使用を装う語が商品名に混ざっている場合は落とす
+    name = clean(clean_product_name(p.get("name", ""), 28)).replace("愛用", "").strip()
+    if style is None:
+        style = rng.randrange(len(POST_STYLES))
+    template = POST_STYLES[style % len(POST_STYLES)]
+    if not fact:
+        # 数字の材料がない場合は {fact} を含む区切りごと落とす
+        template = template.replace("、{fact}", "").replace("（{fact}）", "") \
+                           .replace("{fact}。", "").replace("{fact}、", "")
     tags_pool = CFG["sns"].get("main_hashtags")
     if tags_pool is None:
         tags_pool = CFG["sns"].get("hashtags", [""])
@@ -351,16 +533,17 @@ def build_main_post(p, rng, peers=None):
     tags = f"{tag} #PR" if tag else "#PR"
     limit = int(CFG["sns"].get("main_post_limit", 140))
 
-    # 商品名はできる限り省略しない。超えそうな場合のみ短縮する
-    allowed = limit - len(hook) - len(tags) - 2
-    name = _fit_name(name, max(12, allowed))
-    text = f"{hook}\n{name}\n{tags}"
-    while len(text) > limit:
-        shorter = _fit_name(name, max(12, len(name) - 2))
-        candidate = f"{hook}\n{shorter}\n{tags}"
-        if candidate == text:
-            break
-        name, text = shorter, candidate
+    def render(nm):
+        body = template.format(fit=fit, unfit=unfit, name=nm,
+                               fact=fact, cat=category_of(p))
+        # 短縮名の末尾「…」と文の句読点が重ならないようにする
+        body = body.replace("…。", "…").replace("…、", "… ")
+        return clean(f"{body}\n{tags}")
+
+    text = render(name)
+    while len(text) > limit and len(name) > 12:
+        name = _fit_name(name, len(name) - 2)
+        text = render(name)
     return text
 
 
@@ -426,7 +609,8 @@ def main():
               "日常つぶやきの目安: ④12:45 ⑤22:30 (PRなし・リンクなしの普通の投稿)", "",
               "## ■ アフィリエイト投稿 (本投稿＝リンクなし / リプライ＝リンクあり)", ""]
     for i, p in enumerate(picks_all, 1):
-        main_text = build_main_post(p, rng, peers=products)
+        # 文型を投稿ごとにずらして、同日・連日の同型連投を避ける
+        main_text = build_main_post(p, rng, peers=products, style=i - 1)
         reply_text = build_reply_text(p, site)
         if i <= n_posts:
             # 本投稿は product-*.txt、リプライは zzz_reply-*.txt (自動投稿時に本投稿→リプライの順)
