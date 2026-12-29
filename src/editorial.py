@@ -10,7 +10,7 @@ import traceback
 
 import requests
 
-from content import clean_product_name
+from content import clean_product_name, parse_capacity_text
 
 BASE = pathlib.Path(__file__).resolve().parents[1]
 ARTICLE_CACHE = BASE / "data" / "daily_articles.json"
@@ -38,11 +38,9 @@ def display_name(product, limit=60):
 def parse_capacity(product):
     """商品名を優先して容量を取る。単位が違うもの同士は比較しない。"""
     for text in (product.get("name", ""), product.get("caption", "")):
-        cleaned = re.sub(r"<[^>]+>", " ", str(text or ""))
-        match = re.search(r"(\d+(?:\.\d+)?)\s*(g|ml|mL|グラム)(?![a-zA-Z])", cleaned)
-        if match:
-            unit = "g" if match.group(2) in {"g", "グラム"} else "ml"
-            return float(match.group(1)), unit
+        capacity, unit = parse_capacity_text(text)
+        if capacity:
+            return capacity, unit
     return None, ""
 
 

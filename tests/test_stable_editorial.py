@@ -117,6 +117,38 @@ class EditorialTest(unittest.TestCase):
             self.article_input)
         self.assertFalse(any("容量あたり単価" in p for p in problems))
 
+    def test_capacity_multiplier_notation(self):
+        # 「1ml×28包」を1mlと解釈して単価が28倍になる誤りの再発防止。
+        cases = [
+            ({"name": "生ビタミンC 美白美容液 1ml×28包 医薬部外品"}, (28.0, "ml")),
+            ({"name": "化粧水 30ml×2本"}, (60.0, "ml")),
+            ({"name": "クリーム 50g×3個"}, (150.0, "g")),
+            ({"name": "美容液 28包×1ml"}, (28.0, "ml")),
+            ({"name": "化粧水 30ml x 2"}, (60.0, "ml")),
+            ({"name": "化粧水 30mlX2本セット"}, (60.0, "ml")),
+            ({"name": "美容液 1ml×28包×2箱"}, (56.0, "ml")),
+            # 掛け算でない表記は従来どおり（合計か1本分か判別できないため）。
+            ({"name": "2本セット 化粧水 30ml"}, (30.0, "ml")),
+            # 先に合計容量が書かれている場合はそちらを優先する。
+            ({"name": "フルーシー 美容液 28ml 1ml×28包 / 1ml×13包"}, (28.0, "ml")),
+            # 寸法表記は掛け算として拾わない。
+            ({"name": "シートマスク 2g×3cm"}, (2.0, "g")),
+            # 個包装の合計容量（caption由来）。
+            ({"name": "VinnaC 美容液 個包装 20包",
+              "caption": "内容量1箱20包入り（1包あたり0.7ml）"}, (14.0, "ml")),
+        ]
+        for product, expected in cases:
+            self.assertEqual(parse_capacity(product), expected, product)
+
+    def test_unit_price_with_multiplier_capacity(self):
+        # 実例: 3,960円 / (1ml×28包) = 約141.4円/ml（3960.0円ではない）。
+        yunth = {"name": "【Yunth 公式】生ビタミンC 美白美容液 1ml×28包 医薬部外品",
+                 "price": 3960, "keyword": "美容液", "review_avg": 4.69,
+                 "review_count": 45706, "caption": ""}
+        article_input = build_input(yunth, {"美容液": [yunth, FANCL]}, self.today)
+        self.assertEqual(article_input["product"]["capacity"], 28.0)
+        self.assertEqual(article_input["product"]["unit_price"], 141.4)
+
     def test_markdown_table_placeholder(self):
         html = markdown_to_html("## 見出し\n\n本文です。\n\n<!-- product-table -->", "<table></table>")
         self.assertIn('<h2 class="sec">見出し</h2>', html)

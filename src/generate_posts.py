@@ -12,7 +12,7 @@ import json, re, os, random, pathlib, datetime, statistics, unicodedata
 from datetime import timedelta
 import yaml
 
-from content import clean_product_name
+from content import clean_product_name, parse_capacity_text
 
 JST = datetime.timezone(datetime.timedelta(hours=9))
 
@@ -268,15 +268,10 @@ def _name_unit_price(p):
     caption 由来の容量はセット内容や詰め替え等の数字を拾うことがあり、
     SNSの短文では誤解を招くため使わない。
     """
-    match = re.search(r"(\d+(?:\.\d+)?)\s*(g|ml|mL|グラム)(?![a-zA-Z])",
-                      str(p.get("name", "")))
+    capacity, unit = parse_capacity_text(p.get("name", ""))
     price = int(_num(p.get("price")))
-    if not match or not price:
+    if not capacity or not price:
         return None, ""
-    capacity = float(match.group(1))
-    if not capacity:
-        return None, ""
-    unit = "g" if match.group(2) in {"g", "グラム"} else "ml"
     return price / capacity, unit
 
 
