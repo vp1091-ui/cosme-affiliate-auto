@@ -140,6 +140,14 @@ class MainPostTest(unittest.TestCase):
         joined = "".join(text for _kind, text in fact_lines(p, peers_for(p)))
         self.assertNotIn("あたり約", joined)
 
+    def test_unit_price_multiplier_capacity_in_name(self):
+        # 「1ml×28包」は合計28mlとして単価を出す (3960/28=約141円/ml)。
+        p = dict(PRODUCT, name="生ビタミンC 美白美容液 1ml×28包 医薬部外品",
+                 price=3960)
+        joined = "".join(text for _kind, text in fact_lines(p, peers_for(p)))
+        self.assertIn("1mlあたり約141円", joined)
+        self.assertNotIn("あたり約3,960円", joined)
+
     def test_chat_templates_have_no_personal_use(self):
         for template in generate_posts.CHAT_TEMPLATES:
             for phrase in PERSONAL_USE_PHRASES:

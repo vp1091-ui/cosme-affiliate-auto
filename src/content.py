@@ -93,6 +93,62 @@ def clean_product_name(name, limit=None):
     return _truncate(s, limit)
 
 
+# ===== 容量パース =====
+# 「1ml×28包」を1mlと解釈して単価が28倍になる誤りを防ぐため、
+# 掛け算表記（容量×個数 / 個数×容量）と個包装の合計容量を合計で取る。
+# 単位直後の x/X は掛け算表記（30mlX2本）の可能性があるため除外しない。
+_CAPACITY_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(g|ml|mL|グラム)(?![a-wyzA-WYZ])")
+# 容量の直後の「×28包」「x2本」等。寸法表記（2g×3cm）を拾わないよう、
+# 個数の後ろは助数詞か英数字以外であることを要求する。
+_MULTIPLIER_AFTER_RE = re.compile(
+    r"\s*[×xX✕✖*]\s*(\d+)(?:\s*(?:包|本|個|枚|袋|箱|セット|回分)|(?![0-9a-zA-Z]))")
+# 容量の直前の「28包×」等（逆順表記）。
+_MULTIPLIER_BEFORE_RE = re.compile(
+    r"(\d+)\s*(?:包|本|個|枚|袋|箱)\s*[×xX✕✖*]\s*$")
+# 「1箱20包入り（1包あたり0.7ml）」のような個包装の合計容量。
+_PER_PIECE_RE = re.compile(
+    r"(\d+)\s*(包|本|個|枚|袋)(?:入り|入)?[^\d]{0,12}?1\s*\2あたり\s*"
+    r"(\d+(?:\.\d+)?)\s*(g|ml|mL|グラム)(?![a-wyzA-WYZ])")
+
+
+def _capacity_unit(raw):
+    return "g" if raw in {"g", "グラム"} else "ml"
+
+
+def parse_capacity_text(text):
+    """テキスト中の最初の容量を (容量, 単位) で返す。無ければ (None, "")。
+
+    「1ml×28包」「30ml×2本」「28包×1ml」は合計容量にする。
+    「2本セット 30ml」のような掛け算でない表記は従来どおり30mlのまま
+    （合計か1本分か判別できないため）。個包装は「20包入り（1包あたり
+    0.7ml）」の形だけ合計にし、本文中の別商品の個包装説明は拾わない。
+    """
+    cleaned = re.sub(r"<[^>]+>", " ", str(text or ""))
+    match = _CAPACITY_RE.search(cleaned)
+    if not match:
+        return None, ""
+    capacity = float(match.group(1))
+    unit = _capacity_unit(match.group(2))
+    before = _MULTIPLIER_BEFORE_RE.search(cleaned[:match.start()])
+    if before:
+        capacity *= int(before.group(1))
+    rest = cleaned[match.end():]
+    while True:
+        after = _MULTIPLIER_AFTER_RE.match(rest)
+        if not after:
+            break
+        capacity *= int(after.group(1))
+        rest = rest[after.end():]
+    if capacity != float(match.group(1)):
+        return capacity, unit
+    per_piece = _PER_PIECE_RE.search(cleaned)
+    if per_piece and per_piece.start() <= match.start() < per_piece.end():
+        # 最初の容量が個包装1個分の量そのものなら、合計容量に直す。
+        return int(per_piece.group(1)) * float(per_piece.group(3)), \
+            _capacity_unit(per_piece.group(4))
+    return capacity, unit
+
+
 # ===== カテゴリ別 独自コンテンツ =====
 # tips / ingredients / types / faq を保持し、レンダリング時に本文へ展開する。
 GUIDES = {
