@@ -10,7 +10,7 @@ import traceback
 
 import requests
 
-from content import clean_product_name, parse_capacity_text
+from content import clean_product_name, parse_product_capacity
 
 BASE = pathlib.Path(__file__).resolve().parents[1]
 ARTICLE_CACHE = BASE / "data" / "daily_articles.json"
@@ -36,12 +36,9 @@ def display_name(product, limit=60):
 
 
 def parse_capacity(product):
-    """商品名を優先して容量を取る。単位が違うもの同士は比較しない。"""
-    for text in (product.get("name", ""), product.get("caption", "")):
-        capacity, unit = parse_capacity_text(text)
-        if capacity:
-            return capacity, unit
-    return None, ""
+    """商品名と説明文から容量を取る。セットは合計容量にする。"""
+    return parse_product_capacity(product.get("name", ""),
+                                  product.get("caption", ""))
 
 
 def unit_price(product):

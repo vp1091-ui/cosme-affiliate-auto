@@ -140,6 +140,61 @@ class EditorialTest(unittest.TestCase):
         for product, expected in cases:
             self.assertEqual(parse_capacity(product), expected, product)
 
+    def test_capacity_set_total_notation(self):
+        # セット単価を1個分で計算する誤りの再発防止。明記がある場合だけ合計にする。
+        cases = [
+            # 商品名に個数、説明文の内容量に1本分（実例: 2,320円/10.5g=約221.0円/g）。
+            ({"name": "マジックキス 落ちない口紅 ブルー3本 3本セット",
+              "caption": "◇商品情報 内容量：3.5g 原産国：アメリカ"}, (10.5, "g")),
+            # 各容量の2点セット（実例: 5,720円/1,000ml=約5.7円/ml）。
+            ({"name": "アロマシャンプー＆トリートメント セット (各500ml)"},
+             (1000.0, "ml")),
+            # 構成品2点の容量が両方明記されたセット。
+            ({"name": "ミルボン シャンプー 500mL + トリートメント 500g 選べるセット"},
+             (1000.0, "ml")),
+            ({"name": "LUFT シャンプー トリートメント セット 500mL/450mL"},
+             (950.0, "ml")),
+            # 説明文側の合計明記を優先する。
+            ({"name": "ディブ クレンジングオイル 500ml 2本セット",
+              "caption": "内容量：500ml × 2本"}, (1000.0, "ml")),
+            ({"name": "クレンジングバーム 3個セット",
+              "caption": "内容量:90g（約50日分）×3"}, (270.0, "g")),
+            ({"name": "ルベル シャンプー ＆ トリートメント 2500mL 選べる2本セット",
+              "caption": "商品詳細 内容量 各2500mL"}, (5000.0, "ml")),
+            ({"name": "キュレル UVエッセンス 50g 3個セット",
+              "caption": "商品情報 内容量50g"}, (150.0, "g")),
+            ({"name": "リップ 1本あたり3.5g 3本セット"}, (10.5, "g")),
+            ({"name": "【2本セット】クレンジングオイル ボトル容量200ml"},
+             (400.0, "ml")),
+            # 誤判定しないケース。
+            ({"name": "2本セット 化粧水 30ml"}, (30.0, "ml")),
+            ({"name": "選べる香り 化粧水 各500ml"}, (500.0, "ml")),
+            ({"name": "クレンジングゲル 200g 1本 2本セット 3本セット"},
+             (200.0, "g")),
+            ({"name": "BBクリーム 50ml 1本 2本セット",
+              "caption": "内容量：50ml"}, (50.0, "ml")),
+            ({"name": "美容液 30mL 50ml セット"}, (30.0, "ml")),
+            ({"name": "リップ 合計内容量10.5g 3本セット"}, (10.5, "g")),
+            ({"name": "シャンプー＆トリートメント 500ml セット"}, (500.0, "ml")),
+        ]
+        for product, expected in cases:
+            self.assertEqual(parse_capacity(product), expected, product)
+
+    def test_unit_price_with_set_capacity(self):
+        lip = {"name": "マジックキス 落ちない口紅 ブルー3本 3本セット",
+               "price": 2320, "keyword": "リップ", "review_avg": 4.7,
+               "review_count": 23, "caption": "内容量：3.5g"}
+        shampoo = {"name": "アロマシャンプー＆トリートメント セット (各500ml)",
+                   "price": 5720, "keyword": "シャンプー", "review_avg": 4.34,
+                   "review_count": 724, "caption": ""}
+        lip_input = build_input(lip, {"リップ": [lip, FANCL]}, self.today)
+        shampoo_input = build_input(
+            shampoo, {"シャンプー": [shampoo, FANCL]}, self.today)
+        self.assertEqual(lip_input["product"]["capacity"], 10.5)
+        self.assertEqual(lip_input["product"]["unit_price"], 221.0)
+        self.assertEqual(shampoo_input["product"]["capacity"], 1000.0)
+        self.assertEqual(shampoo_input["product"]["unit_price"], 5.7)
+
     def test_unit_price_with_multiplier_capacity(self):
         # 実例: 3,960円 / (1ml×28包) = 約141.4円/ml（3960.0円ではない）。
         yunth = {"name": "【Yunth 公式】生ビタミンC 美白美容液 1ml×28包 医薬部外品",

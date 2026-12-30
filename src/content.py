@@ -111,19 +111,111 @@ _PER_PIECE_RE = re.compile(
     r"(\d+(?:\.\d+)?)\s*(g|ml|mL|グラム)(?![a-wyzA-WYZ])")
 
 
+# 容量の直後の括弧書きを挟んだ掛け算（内容量90g（約50日分）×3 等）。
+_PAREN_MULTIPLIER_AFTER_RE = re.compile(
+    r"\s*[（(][^）)]{0,40}[）)]\s*[×xX✕✖*]\s*(\d+)"
+    r"(?:\s*(?:包|本|個|枚|袋|箱|セット|回分)|(?![0-9a-zA-Z]))")
+# セット個数の明記（3本セット / 2個入り / 3本SET）。
+_SET_COUNT_RE = re.compile(
+    r"(\d+)\s*(本|個|枚|袋|包)\s*(?:セット|SET|set|入り|入)(?![a-zA-Z])")
+# 「シャンプー＆トリートメント セット（各500ml）」のような各容量。
+_EACH_CAPACITY_RE = re.compile(
+    r"各\s*(\d+(?:\.\d+)?)\s*(g|ml|mL|グラム)(?![a-wyzA-WYZ])")
+# 「1本あたり3.5g」のような1個あたり容量。
+_PER_UNIT_CAPACITY_RE = re.compile(
+    r"1\s*(本|個|枚|袋|包)あたり\s*(\d+(?:\.\d+)?)\s*"
+    r"(g|ml|mL|グラム)(?![a-wyzA-WYZ])")
+_COMPONENT_WORDS = ("シャンプー", "トリートメント", "コンディショナー",
+                    "ヘアマスク", "ボディソープ", "洗顔", "化粧水", "乳液")
+
+
 def _capacity_unit(raw):
     return "g" if raw in {"g", "グラム"} else "ml"
+
+
+def _explicit_set_count(text):
+    """明記されたセット個数を返す。個数の選択肢表記なら (None, "")。
+
+    「1本 2本セット 3本セット」のような容量選択肢は、どの個数の
+    価格か判別できないため合計にしない。「ブルー3本 3本セット」の
+    ように同じ個数の繰り返しは選択肢ではない。
+    """
+    matches = list(_SET_COUNT_RE.finditer(text))
+    if not matches:
+        return None, ""
+    counts = {(int(m.group(1)), m.group(2)) for m in matches}
+    if len(counts) != 1:
+        return None, ""
+    count, counter = next(iter(counts))
+    plain = re.finditer(
+        r"(?<!\d)(\d+)\s*" + counter +
+        r"(?!\s*(?:セット|SET|set|入り|入|あたり))", text)
+    if any(int(m.group(1)) != count for m in plain):
+        return None, ""
+    return count, counter
+
+
+def _pair_capacity(cleaned):
+    """セット構成品2点の容量が両方明記されていれば合計を返す。
+
+    「シャンプー500mL + トリートメント500g セット」
+    「シャンプー トリートメント セット 500mL/450mL」の形だけ拾う。
+    容量の選択肢（30mL 50ml セット等）は合計にしない。長い説明文の
+    後半にある関連商品の容量を拾わないよう、冒頭付近だけを見る。
+    """
+    matches = list(_CAPACITY_RE.finditer(cleaned[:260]))
+    if len(matches) < 2:
+        return None
+    first, second = matches[0], matches[1]
+    if second.start() - first.end() > 80:
+        return None
+    between = cleaned[first.end():second.start()]
+    around = cleaned[max(0, first.start() - 100):second.end() + 60]
+    has_connector = any(mark in between for mark in ("+", "＋", "＆", "&", "/"))
+    components = [word for word in _COMPONENT_WORDS if word in around]
+    if not has_connector and len(set(components)) < 2:
+        return None
+    if "セット" not in around and "SET" not in around.upper():
+        if not any(mark in between for mark in ("+", "＋")):
+            return None
+    if any(mark in between for mark in ("～", "~", "〜")):
+        return None
+    return (float(first.group(1)) + float(second.group(1)),
+            _capacity_unit(first.group(2)))
+
+
+def _each_capacity(cleaned):
+    """「A＆Bセット（各500ml）」を合計容量にする。"""
+    match = _EACH_CAPACITY_RE.search(cleaned)
+    if not match:
+        return None
+    before = cleaned[max(0, match.start() - 90):match.start()]
+    if "セット" not in before and "SET" not in before.upper():
+        return None
+    components = [word for word in _COMPONENT_WORDS if word in before]
+    if not any(mark in before for mark in ("＆", "&", "+", "＋")) \
+            and len(set(components)) < 2:
+        return None
+    return float(match.group(1)) * 2, _capacity_unit(match.group(2))
 
 
 def parse_capacity_text(text):
     """テキスト中の最初の容量を (容量, 単位) で返す。無ければ (None, "")。
 
     「1ml×28包」「30ml×2本」「28包×1ml」は合計容量にする。
-    「2本セット 30ml」のような掛け算でない表記は従来どおり30mlのまま
-    （合計か1本分か判別できないため）。個包装は「20包入り（1包あたり
+    セット構成品の容量が両方明記された場合（シャンプー500mL +
+    トリートメント500g セット、各500mlの2点セット）も合計にする。
+    「2本セット 化粧水 30ml」のような、1本分か合計か判別できない
+    表記は従来どおり30mlのまま。個包装は「20包入り（1包あたり
     0.7ml）」の形だけ合計にし、本文中の別商品の個包装説明は拾わない。
     """
     cleaned = re.sub(r"<[^>]+>", " ", str(text or ""))
+    pair = _pair_capacity(cleaned)
+    if pair:
+        return pair
+    each = _each_capacity(cleaned)
+    if each:
+        return each
     match = _CAPACITY_RE.search(cleaned)
     if not match:
         return None, ""
@@ -134,7 +226,8 @@ def parse_capacity_text(text):
         capacity *= int(before.group(1))
     rest = cleaned[match.end():]
     while True:
-        after = _MULTIPLIER_AFTER_RE.match(rest)
+        after = _MULTIPLIER_AFTER_RE.match(rest) or \
+            _PAREN_MULTIPLIER_AFTER_RE.match(rest)
         if not after:
             break
         capacity *= int(after.group(1))
@@ -146,7 +239,67 @@ def parse_capacity_text(text):
         # 最初の容量が個包装1個分の量そのものなら、合計容量に直す。
         return int(per_piece.group(1)) * float(per_piece.group(3)), \
             _capacity_unit(per_piece.group(4))
+    # 「1本あたり3.5g 3本セット」「ボトル容量200ml 2本セット」のように
+    # 1個あたり容量と個数が両方明記されている場合だけ合計にする。
+    count, counter = _explicit_set_count(cleaned)
+    if count and count > 1:
+        per_unit = _PER_UNIT_CAPACITY_RE.search(cleaned)
+        if per_unit and per_unit.group(1) == counter:
+            return count * float(per_unit.group(2)), \
+                _capacity_unit(per_unit.group(3))
+        bottle = re.search(
+            r"ボトル容量\s*[:：]?\s*(\d+(?:\.\d+)?)\s*"
+            r"(g|ml|mL|グラム)(?![a-wyzA-WYZ])", cleaned)
+        if bottle:
+            return count * float(bottle.group(1)), \
+                _capacity_unit(bottle.group(2))
+        # 容量とセット個数が隣接する明記（500ml 2本セット /
+        # 3個セット 50g）は1個あたり容量として合計にする。
+        # 合計容量の明記がある場合は二重に掛けない。
+        prefix = cleaned[max(0, match.start() - 14):match.start()]
+        if not any(word in prefix for word in ("合計", "総量", "総内容量")):
+            set_match = _SET_COUNT_RE.search(cleaned)
+            if set_match and int(set_match.group(1)) == count:
+                if set_match.start() >= match.end():
+                    adjacent = bool(re.fullmatch(
+                        r"\s*", cleaned[match.end():set_match.start()]))
+                else:
+                    adjacent = bool(re.fullmatch(
+                        r"\s*[【［\[(（]?\s*",
+                        cleaned[set_match.end():match.start()]))
+                if adjacent:
+                    return count * capacity, unit
     return capacity, unit
+
+
+def parse_product_capacity(name, caption):
+    """商品名と説明文を合わせて容量を取る。
+
+    商品名にセット個数、説明文の内容量に1個分が書かれた商品
+    （3本セット / 内容量：3.5g）は合計容量にする。説明文側に
+    「内容量：500ml × 2本」のような合計の明記があればそちらを優先する。
+    個数の選択肢表記や合計容量の明記がある場合は掛けない。
+    """
+    name = str(name or "")
+    caption = re.sub(r"<[^>]+>", " ", str(caption or ""))
+    name_capacity, name_unit = parse_capacity_text(name)
+    content = re.search(
+        r"(合計|総)?内容量\s*[:：]?\s*(各\s*)?(\d+(?:\.\d+)?)\s*"
+        r"(g|ml|mL|グラム)(?![a-wyzA-WYZ])", caption)
+    if content and not content.group(1):
+        base = float(content.group(3))
+        unit = _capacity_unit(content.group(4))
+        segment = caption[content.start():content.start() + 90]
+        segment_capacity, segment_unit = parse_capacity_text(segment)
+        count, _counter = _explicit_set_count(name)
+        if segment_capacity and segment_capacity != base:
+            if not name_capacity or name_capacity == base:
+                return segment_capacity, segment_unit
+        if count and count > 1 and (not name_capacity or name_capacity == base):
+            return count * base, unit
+    if name_capacity:
+        return name_capacity, name_unit
+    return parse_capacity_text(caption)
 
 
 # ===== カテゴリ別 独自コンテンツ =====
