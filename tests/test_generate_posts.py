@@ -148,6 +148,19 @@ class MainPostTest(unittest.TestCase):
         self.assertIn("1mlあたり約141円", joined)
         self.assertNotIn("あたり約3,960円", joined)
 
+    def test_unit_price_set_capacity_in_name(self):
+        # 各500mlの2点セットは合計1,000ml（5720/1000=約5.7円/ml）。
+        p = dict(PRODUCT, name="アロマシャンプー＆トリートメント セット (各500ml)",
+                 price=5720)
+        joined = "".join(text for _kind, text in fact_lines(p, peers_for(p)))
+        self.assertIn("1mlあたり約5.7円", joined)
+        self.assertNotIn("あたり約11.4円", joined)
+        # 容量とセット個数が隣接する明記も合計にする。
+        p = dict(PRODUCT, name="ディブ クレンジングオイル 500ml 2本セット",
+                 price=2420)
+        joined = "".join(text for _kind, text in fact_lines(p, peers_for(p)))
+        self.assertIn("1mlあたり約2.4円", joined)
+
     def test_chat_templates_have_no_personal_use(self):
         for template in generate_posts.CHAT_TEMPLATES:
             for phrase in PERSONAL_USE_PHRASES:
