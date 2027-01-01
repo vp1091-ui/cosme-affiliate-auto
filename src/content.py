@@ -71,8 +71,17 @@ def _truncate(s, limit):
     cut = s[:limit]
     sp = max(cut.rfind(" "), cut.rfind("　"))
     if sp >= limit * 0.6:
-        return cut[:sp].rstrip(" 　、。|/｜") + "…"
-    return cut.rstrip(" 　、。|/｜") + "…"
+        cut = cut[:sp]
+    cut = cut.rstrip(" 　、。|/｜")
+    # 切り取りで末尾に残る接続記号・助詞だけの断片（「ビタミンC ×」
+    # 「シャンプー 500mL +」「手袋 を」等）は、壊れた短縮名になるため落とす。
+    while True:
+        stripped = re.sub(r"\s+(?:[+＋&＆×xX・/｜|]|を|に|へ|と|の|は|が)$",
+                          "", cut).rstrip(" 　、。|/｜・")
+        if stripped == cut:
+            break
+        cut = stripped
+    return cut + "…"
 
 
 def clean_product_name(name, limit=None):
@@ -272,6 +281,59 @@ def parse_capacity_text(text):
     return capacity, unit
 
 
+# セット内容の現品容量の明記（【現品】…50mL×1 / セット内容：50ml）。
+# 試供品・サンプルの容量を現品と取り違えないよう、現品の明記がある
+# 場合だけ拾う。「現品の購入をご検討中の方」のような散文は対象外。
+_MAIN_ITEM_RE = re.compile(
+    r"(?:【現品】|現品\s*[:：]|セット内容\s*[:：]?\s*(?:【現品】)?)"
+    r"[^【。]{0,100}?(\d+(?:\.\d+)?)\s*(g|ml|mL|グラム)(?![a-wyzA-WYZ])")
+
+
+def _main_item_capacity(caption):
+    """説明文に現品容量が明記されていれば (容量, 単位) を返す。"""
+    match = _MAIN_ITEM_RE.search(caption)
+    if not match:
+        return None
+    capacity = float(match.group(1))
+    after = _MULTIPLIER_AFTER_RE.match(caption[match.end():])
+    if after:
+        capacity *= int(after.group(1))
+    return capacity, _capacity_unit(match.group(2))
+
+
+def _ambiguous_name_capacity(name, capacity):
+    """商品名に複数の異なる容量があり、どちらが価格対象か判別できないか。
+
+    「30mL 50ml セット」「110ml or 125ml」「75g～140g」のような
+    容量選択肢・複数容量の羅列は、最初の数字を拾うと単価の結論が
+    逆転しうる。合計容量の計算（セット構成品の合算、掛け算表記、
+    合計の明記）で説明できる場合は判別できているものとする。
+    """
+    listed = [(float(m.group(1)), _capacity_unit(m.group(2)))
+              for m in _CAPACITY_RE.finditer(name)]
+    if not capacity or len(listed) < 2:
+        return False
+    if capacity not in [value for value, _unit in listed]:
+        return False  # 合算・掛け算で得た合計容量
+    if re.search(r"[×xX✕✖*]\s*\d+\s*(?:包|本|個|枚|袋|箱)", name) or \
+            re.search(r"\d+\s*(?:包|本|個|枚|袋|箱)\s*[×xX✕✖*]", name):
+        return False  # 「28ml 1ml×28包」のように合計が先に明記されている
+    by_unit = {}
+    for value, unit in listed:
+        by_unit.setdefault(unit, set()).add(value)
+    if any(len(values) >= 2 for values in by_unit.values()):
+        return True
+    return len(listed) >= 3  # 別商品の容量が羅列されている形
+
+
+def parse_name_capacity(name):
+    """商品名だけから容量を取る。判別できない複数容量表記では出さない。"""
+    capacity, unit = parse_capacity_text(name)
+    if capacity and _ambiguous_name_capacity(str(name or ""), capacity):
+        return None, ""
+    return capacity, unit
+
+
 def parse_product_capacity(name, caption):
     """商品名と説明文を合わせて容量を取る。
 
@@ -279,10 +341,18 @@ def parse_product_capacity(name, caption):
     （3本セット / 内容量：3.5g）は合計容量にする。説明文側に
     「内容量：500ml × 2本」のような合計の明記があればそちらを優先する。
     個数の選択肢表記や合計容量の明記がある場合は掛けない。
+    商品名に複数の異なる容量がある場合は、説明文の現品・セット内容の
+    明記を優先し、明記がなければ単価を出さない（容量を返さない）。
     """
     name = str(name or "")
     caption = re.sub(r"<[^>]+>", " ", str(caption or ""))
     name_capacity, name_unit = parse_capacity_text(name)
+    if name_capacity and _ambiguous_name_capacity(name, name_capacity):
+        # 商品名だけでは判別できない場合に限り、現品・セット内容の
+        # 明記を優先する（合算できているセットの合計を壊さないため）。
+        main_item = _main_item_capacity(caption)
+        if main_item:
+            return main_item
     content = re.search(
         r"(合計|総)?内容量\s*[:：]?\s*(各\s*)?(\d+(?:\.\d+)?)\s*"
         r"(g|ml|mL|グラム)(?![a-wyzA-WYZ])", caption)
@@ -297,7 +367,17 @@ def parse_product_capacity(name, caption):
                 return segment_capacity, segment_unit
         if count and count > 1 and (not name_capacity or name_capacity == base):
             return count * base, unit
+        if name_capacity and _ambiguous_name_capacity(name, name_capacity):
+            # 内容量の明記が単一値で、商品名の容量のどれかと一致する場合だけ
+            # その値を価格対象とみなす。内容量側にも複数値が並ぶ場合は判別不能。
+            segment_values = {(float(m.group(1)), _capacity_unit(m.group(2)))
+                              for m in _CAPACITY_RE.finditer(segment)}
+            if segment_values == {(base, unit)}:
+                return base, unit
+            return None, ""
     if name_capacity:
+        if _ambiguous_name_capacity(name, name_capacity):
+            return None, ""
         return name_capacity, name_unit
     return parse_capacity_text(caption)
 

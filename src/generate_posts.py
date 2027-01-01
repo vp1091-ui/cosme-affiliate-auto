@@ -12,7 +12,7 @@ import json, re, os, random, pathlib, datetime, statistics, unicodedata
 from datetime import timedelta
 import yaml
 
-from content import clean_product_name, parse_capacity_text
+from content import clean_product_name, parse_name_capacity
 
 JST = datetime.timezone(datetime.timedelta(hours=9))
 
@@ -266,9 +266,10 @@ def _name_unit_price(p):
     """容量が商品名に明記されている場合だけ単価を出す。
 
     caption 由来の容量はセット内容や詰め替え等の数字を拾うことがあり、
-    SNSの短文では誤解を招くため使わない。
+    SNSの短文では誤解を招くため使わない。商品名に複数の異なる容量が
+    ある場合（「30mL 50ml セット」等）も、判別できないため出さない。
     """
-    capacity, unit = parse_capacity_text(p.get("name", ""))
+    capacity, unit = parse_name_capacity(p.get("name", ""))
     price = int(_num(p.get("price")))
     if not capacity or not price:
         return None, ""
