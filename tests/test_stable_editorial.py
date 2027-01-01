@@ -173,12 +173,100 @@ class EditorialTest(unittest.TestCase):
              (200.0, "g")),
             ({"name": "BBクリーム 50ml 1本 2本セット",
               "caption": "内容量：50ml"}, (50.0, "ml")),
-            ({"name": "美容液 30mL 50ml セット"}, (30.0, "ml")),
+            # 複数容量の羅列は、説明文の明記がなければ判別できないため
+            # 単価を出さない（最初の数字を拾うと結論が逆転しうる）。
+            ({"name": "美容液 30mL 50ml セット"}, (None, "")),
             ({"name": "リップ 合計内容量10.5g 3本セット"}, (10.5, "g")),
             ({"name": "シャンプー＆トリートメント 500ml セット"}, (500.0, "ml")),
         ]
         for product, expected in cases:
             self.assertEqual(parse_capacity(product), expected, product)
+
+    def test_capacity_multiple_values_in_name(self):
+        # 実例: キールズ「30mL 50ml セット」は現品50mLが価格対象。
+        # 30mlで計算すると1mlあたり315.3円となり結論が逆転する。
+        cases = [
+            ({"name": "キールズ 透明美白美容液 30mL 50ml セット 医薬部外品",
+              "caption": "透明美白美容液 50mL セット内容 【現品】"
+                         "・キールズ DS クリアリーブライト エッセンス 50mL×1 "
+                         "【試供品】・キールズ DS プレセラム 1.5mL×2"},
+             (50.0, "ml")),
+            # セット内容の明記でも現品容量を優先する。
+            ({"name": "美容液 30mL 50ml セット",
+              "caption": "セット内容：美容液 50ml"}, (50.0, "ml")),
+            # 内容量の明記が単一値ならそれを価格対象とする。
+            ({"name": "美容液 30mL 50ml セット",
+              "caption": "商品情報 内容量：50ml"}, (50.0, "ml")),
+            # 内容量側にも複数値が並ぶ場合は判別できないため出さない。
+            ({"name": "クレンジングオイル 175mL / 大容量 350mL",
+              "caption": "内容量 175mL 約2ヵ月分 350mL（ボトル/つめかえ用）"},
+             (None, "")),
+            # 容量選択肢・範囲表記・別商品の羅列は単価を出さない。
+            ({"name": "ローション EX(110ml or 125ml)"}, (None, "")),
+            ({"name": "オーガニック シアバター 各種容量（75g～140g）"},
+             (None, "")),
+            ({"name": "UVローションEX 35ml / UVシールドEX 30g / UVミルクEX 35g"},
+             (None, "")),
+            # 合算・合計明記で説明できる複数容量は従来どおり。
+            ({"name": "シャンプー トリートメント セット 500mL/450mL"},
+             (950.0, "ml")),
+            ({"name": "フルーシー 美容液 28ml 1ml×28包 / 1ml×13包"},
+             (28.0, "ml")),
+            # 現品の散文（購入検討等）は容量明記として拾わない。
+            ({"name": "ハンドクリーム 5g お試し",
+              "caption": "現品の購入をご検討中の方へ。内容量は5gです。"},
+             (5.0, "g")),
+        ]
+        for product, expected in cases:
+            self.assertEqual(parse_capacity(product), expected, product)
+
+    def test_short_name_no_dangling_fragment(self):
+        # 切り取りで末尾に接続記号・助詞だけが残る壊れた短縮名を防ぐ。
+        cases = [
+            ("VC 100 ダブル リペア セラム [ ビタミンC × 美容液 ] ドクターシーラボ",
+             "VC 100 ダブル リペア セラム ビタミンC…"),
+            ("ミルボン グランドリンケージ シャンプー 500mL + トリートメント 500g",
+             "ミルボン グランドリンケージ シャンプー 500mL…"),
+            ("手荒れ アクアテクトゲル20g アースケア 手袋 を使う前に塗るクリーム",
+             "手荒れ アクアテクトゲル20g アースケア 手袋…"),
+        ]
+        for raw, expected in cases:
+            self.assertEqual(clean_product_name(raw, 30), expected, raw)
+
+    def test_validation_rejects_broken_comparison_sentence(self):
+        uv = {"id": "rakuten-uv", "name": "日焼け止め ノンケミカル ウルンラップ UVクリーム",
+              "keyword": "日焼け止め", "price": 1780, "review_avg": 4.5,
+              "review_count": 1611, "caption": "内容量：25g"}
+        target = {"id": "rakuten-uv2", "name": "日焼け止め 紫外線吸収剤不使用 透明 ジェル",
+                  "keyword": "日焼け止め", "price": 2100, "review_avg": 4.61,
+                  "review_count": 93, "caption": "内容量30g"}
+        article_input = build_input(target, {"日焼け止め": [target, uv]}, self.today)
+        base = "## 商品の概要と主な特徴\n" + "説明です。" * 300
+        problems = validate_article(
+            base + "比較対象の日は、内容量や仕様に違いがあります。", article_input)
+        self.assertTrue(any("壊れた文" in p for p in problems))
+        problems = validate_article(
+            base + "比較対象の日焼け止めは、内容量や仕様に違いがあります。",
+            article_input)
+        self.assertFalse(any("壊れた文" in p for p in problems))
+
+    def test_validation_rejects_heading_name_typo(self):
+        kiehls = {"id": "rakuten-kiehls", "name": "キールズ 透明美白美容液 50ml",
+                  "keyword": "美容液", "price": 9460, "review_avg": 4.76,
+                  "review_count": 3742, "caption": ""}
+        target = {"id": "rakuten-vc100", "name": "VC100 ダブル リペア セラム 30ml",
+                  "keyword": "美容液", "price": 7920, "review_avg": 4.66,
+                  "review_count": 198, "caption": ""}
+        article_input = build_input(target, {"美容液": [target, kiehls]}, self.today)
+        base = "## 商品の概要と主な特徴\n" + "説明です。" * 300
+        problems = validate_article(
+            base + "\n## キールズ 透明美保美容液 50mlと比べてどう違う？\n",
+            article_input)
+        self.assertTrue(any("誤変換" in p for p in problems))
+        problems = validate_article(
+            base + "\n## キールズ 透明美白美容液 50mlと比べてどう違う？\n",
+            article_input)
+        self.assertFalse(any("誤変換" in p for p in problems))
 
     def test_unit_price_with_set_capacity(self):
         lip = {"name": "マジックキス 落ちない口紅 ブルー3本 3本セット",

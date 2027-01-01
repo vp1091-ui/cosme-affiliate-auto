@@ -161,6 +161,14 @@ class MainPostTest(unittest.TestCase):
         joined = "".join(text for _kind, text in fact_lines(p, peers_for(p)))
         self.assertIn("1mlあたり約2.4円", joined)
 
+    def test_unit_price_ambiguous_capacities_in_name(self):
+        # 「30mL 50ml セット」は判別できないため単価を出さない
+        # (30mlで計算すると約315円/mlと誤る)。
+        p = dict(PRODUCT, name="キールズ 透明美白美容液 30mL 50ml セット",
+                 price=9460)
+        joined = "".join(text for _kind, text in fact_lines(p, peers_for(p)))
+        self.assertNotIn("あたり約", joined)
+
     def test_chat_templates_have_no_personal_use(self):
         for template in generate_posts.CHAT_TEMPLATES:
             for phrase in PERSONAL_USE_PHRASES:

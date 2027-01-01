@@ -1,5 +1,6 @@
 """みてコス編集プロンプトによる記事生成、保存、検証、HTML変換。"""
 import datetime
+import difflib
 import hashlib
 import html
 import json
@@ -139,6 +140,8 @@ def build_prompt(config, article_input):
         + "（例:「1mlあたり約50.7円と79.2円」）。unit_price が null の商品については"
         + "単価の数値を作らず、価格と容量の比較にとどめてください。"
         + "\n数値は入力にあるものだけを使い、入力にない数値を書かないでください。"
+        + "\n商品名は入力の表記を一字も変えずに書いてください"
+        + "（漢字の置き換えや誤変換をしないこと）。"
     )
 
 
@@ -182,6 +185,33 @@ def validate_article(markdown, article_input):
     if duplicates:
         problems.append("同じ文の重複")
     comparison = article_input.get("comparison")
+    if comparison:
+        # 「比較対象の日は、内容量や…」のように比較対象名が1文字に
+        # 切り取られた壊れた文を弾く（比較商品名の先頭文字+は、の形）。
+        short = str(comparison.get("short_name") or "")
+        first_token = re.split(r"\s+", short)[0] if short else ""
+        if len(first_token) >= 3 and re.search(
+                r"比較対象の" + re.escape(first_token[0]) + r"は", text):
+            problems.append("壊れた文: 比較対象名が切り取られている"
+                            "（比較対象の〜は、の形で書かないこと）")
+        # 見出しの商品名が入力と一字違いの誤変換（透明美白→透明美保等）。
+        name_tokens = set()
+        for item in (article_input.get("product"), comparison):
+            name_tokens |= {t for t in re.findall(
+                r"[一-龥ァ-ヶー]{4,}", str((item or {}).get("short_name") or ""))}
+        for line in text.splitlines():
+            if not line.startswith("#"):
+                continue
+            for cand in re.findall(r"[一-龥ァ-ヶー]{4,}", line):
+                if cand in name_tokens:
+                    continue
+                for token in name_tokens:
+                    if cand in token or token in cand:
+                        continue
+                    if difflib.SequenceMatcher(None, cand, token).ratio() >= 0.75:
+                        problems.append(
+                            f"見出しの商品名の誤変換の疑い: {cand}（入力は{token}）")
+                        break
     if comparison and comparison.get("short_name") not in text \
             and comparison.get("name") not in text:
         # 長い商品名は略して書かれることが多い。特徴的な中核語があれば合格とする。
