@@ -84,6 +84,80 @@ def _truncate(s, limit):
     return cut + "…"
 
 
+# 訴求文・説明文の断片。楽天タイトルには「手袋をしても治らない手肌に」
+# のような文が商品名の後に続き、短縮すると文の頭だけが残って別商品
+# （手袋そのもの）のように読めることがある。文が始まる位置で切り、
+# ブランド名・商品名・容量を中心に残す。
+_APPEAL_HEAD_MARKERS = re.compile(
+    r"が|を|に|の|続出|限定|開発|有|発想|おすすめ|大人気")
+_SYMPTOM_HEAD_TOKENS = {
+    "手荒れ", "肌荒れ", "毛穴", "シミ", "シワ", "くすみ", "黒ずみ",
+    "乾燥", "ニキビ", "赤み", "かゆみ", "ひび割れ", "あかぎれ",
+    "角栓", "たるみ",
+}
+_SENTENCE_PARTICLES = {"を", "は", "が", "も", "へ"}
+_APPEAL_NEXT_TOKENS = {
+    "おすすめ", "使える", "使っても", "しても", "治らない",
+    "防ぐ", "防ぎ", "隠す", "優しい", "やさしい",
+}
+_APPEAL_COMPOUND_RE = re.compile(
+    r"をしても|を使っても|しても治ら|でも治ら|に悩|で悩|"
+    r"の方へ|におすすめ|が気になる")
+
+
+def _strip_appeal_fragments(s):
+    """商品名に混ざる訴求文・説明文の断片を落とす。
+
+    「頑固な毛穴の黒ずみ汚れに！パーフェクトワン…」のような
+    ！付き訴求ヘッド、先頭の症状語だけの頭（手荒れ アクアテクト…）、
+    助詞を伴う文の始まり（…アースケア 手袋 を しても…）を除く。
+    正式名称（化粧水／乳液、手荒れ予防、毛穴クレンジング等の複合語）は
+    対象にしない。切り取ると短くなりすぎる場合は元のまま残す。
+    """
+    # ！付き訴求ヘッド（有！/限定！/〜に！/続出！等）。
+    # 「DUOが徹底追求した…！ザ クレンジングバーム」のように
+    # ヘッド先頭が英字ブランド名ならブランドだけ残す。
+    while True:
+        idx = s.find("！")
+        if idx < 0 or idx > 30:
+            break
+        head, rest = s[:idx], s[idx + 1:].strip()
+        if len(rest) < 12 or not _APPEAL_HEAD_MARKERS.search(head):
+            break
+        brand = re.match(r"^([A-Za-z][A-Za-z0-9&.\-]{1,15})が", head)
+        s = brand.group(1) + " " + rest if brand else rest
+    tokens = s.split(" ")
+    # 訴求ヘッドを落とした後に残る特典表記（＋GIFT 等）。
+    while len(tokens) >= 3 and tokens[0] in {"＋GIFT", "+GIFT", "GIFT"}:
+        tokens = tokens[1:]
+    # 先頭の症状語だけの頭（手荒れ アクアテクトゲル20g …）。
+    # 次が商品名らしい長さの場合だけ落とす（毛穴 美容液 等は残す）。
+    while len(tokens) >= 3 and tokens[0] in _SYMPTOM_HEAD_TOKENS \
+            and len(tokens[1]) >= 4:
+        tokens = tokens[1:]
+    # 助詞・訴求表現から始まる文の断片で切る。
+    for i, token in enumerate(tokens):
+        if i < 2:
+            continue
+        if token in _SENTENCE_PARTICLES or (
+                token == "に" and i + 1 < len(tokens)
+                and tokens[i + 1] in _APPEAL_NEXT_TOKENS) or re.match(
+                r"^を.", token):
+            cut = i - 1  # 助詞の直前の語（手袋 等）も文の一部
+        elif _APPEAL_COMPOUND_RE.search(token):
+            cut = i
+        else:
+            continue
+        while cut > 1 and (tokens[cut - 1] in _SYMPTOM_HEAD_TOKENS
+                           or tokens[cut - 1].endswith(
+                               ("による", "ための", "向けの"))):
+            cut -= 1
+        if len(" ".join(tokens[:cut])) >= 6:
+            tokens = tokens[:cut]
+        break
+    return " ".join(tokens)
+
+
 def clean_product_name(name, limit=None):
     """楽天タイトルから販促ノイズを落とし、ブランド・商品名を先頭に見せる。
 
@@ -99,6 +173,7 @@ def clean_product_name(name, limit=None):
         s = s.replace(a, " ").replace(b, " ")
     s = re.sub(r"\s+", " ", s).strip(" 　-–—/|｜・／＼※★☆♪")
     s = re.sub(r"([☆★])\1{2,}", r"\1\1", s)
+    s = _strip_appeal_fragments(s)
     return _truncate(s, limit)
 
 
